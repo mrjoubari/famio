@@ -276,9 +276,8 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v42</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v43</small></span></div>
   <div class="spacer"></div>
-  <button class="icon-btn" id="btnSync" title="Synchroniser">🔄</button>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
   <button class="icon-btn" id="btnOpen" title="Ouvrir un fichier de données">📂</button>
   <button class="icon-btn" id="btnSaveFile" title="Enregistrer dans un fichier">💾</button>
@@ -518,7 +517,7 @@ async function gSync(silent,interactive){
 function gPushSoon(){if(!gConnected||gSyncing||masterPw==null)return;clearTimeout(gPushT);gPushT=setTimeout(()=>gSync(true),4000);}
 async function gConnect(){try{await gInit();}catch(e){toast('Entre d\'abord l\'identifiant Google (Réglages)');return;}await gSync(false,true);}
 function gDisconnect(){gConnected=false;gToken=null;gTokenExp=0;idbDelKey('gdriveOn');try{if(gToken)google.accounts.oauth2.revoke(gToken);}catch(e){}toast('Google Drive déconnecté');}
-function doSync(){if(gConnected)gSync(false);else syncNow(false);}
+function doSync(){if(gConnected){gSync(false,true);return;}idbGetKey('gdriveClientId').then(cid=>{if(cid)gConnect();else syncNow(false);}).catch(()=>syncNow(false));}
 function gdriveSetup(onDone){
   const body=`<div class="hint" style="margin-bottom:10px">Colle ici l'<b>identifiant client Google</b> (Client ID) obtenu en suivant le guide « Activer Google Drive ». Il finit par <code>.apps.googleusercontent.com</code>.</div><div class="field"><label>Google Client ID</label><input id="gid" placeholder="…apps.googleusercontent.com" autocomplete="off"></div>`;
   const ov=openModal('Configurer Google Drive',body,async(ov)=>{const id=val(ov,'gid');if(!id||!/apps\.googleusercontent\.com/.test(id)){toast('Identifiant invalide');return false;}gClientId=id.trim();gTokenClient=null;await idbPutKey('gdriveClientId',gClientId);state.settings=state.settings||{};state.settings.gdriveClientId=gClientId;await saveState();toast('Identifiant enregistré');onDone&&onDone();});
@@ -1332,7 +1331,7 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v42</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v43</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
@@ -1344,16 +1343,17 @@ function settingsModal(){
 }
 
 /* ---------------- Écran de déverrouillage / création ---------------- */
-function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecondary}){
+function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecondary,thirdLabel,onThird}){
   const lk=document.createElement('div');lk.className='lock';
   lk.innerHTML=`<div class="logo">🔒</div><h2>${esc(title)}</h2>${sub?`<div style="color:var(--muted);max-width:340px;text-align:center;line-height:1.5">${esc(sub)}</div>`:''}
     <input id="g1" type="password" placeholder="Mot de passe" autocomplete="off">
     ${create?`<input id="g2" type="password" placeholder="Confirme le mot de passe" autocomplete="off">`:''}
     <div class="err" id="gErr"></div>
     <button class="btn primary" id="gOk" style="width:260px">${create?'Créer':'Déverrouiller'}</button>
-    ${secondaryLabel?`<button class="btn soft" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
+    ${thirdLabel?`<button class="btn soft" id="gThird" style="width:260px">${esc(thirdLabel)}</button>`:''}
+    ${secondaryLabel?`<button class="btn ghost" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v42</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v43</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1366,7 +1366,24 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
   i1.onkeydown=e=>{if(e.key==='Enter')submit();};
   const i2=lk.querySelector('#g2');if(i2)i2.onkeydown=e=>{if(e.key==='Enter')submit();};
   const sc=lk.querySelector('#gSecond');if(sc)sc.onclick=()=>onSecondary();
+  const th=lk.querySelector('#gThird');if(th)th.onclick=()=>onThird();
   const cc=lk.querySelector('#gCancel');if(cc)cc.onclick=()=>lk.remove();
+}
+async function restoreFromDrive(){
+  let cid=await idbGetKey('gdriveClientId').catch(()=>null);cid=cid||gClientId;
+  if(!cid){gdriveSetup(()=>restoreFromDrive());return;}
+  gClientId=cid;
+  const prog=document.createElement('div');prog.className='lock';prog.innerHTML=`<div class="logo">☁️</div><h2>Google Drive…</h2><div style="color:var(--muted)">Connexion et récupération…</div>`;document.body.appendChild(prog);
+  try{
+    await gInit();await gGetToken(true);
+    let fid=await idbGetKey('gdriveFileId').catch(()=>null);
+    if(!fid){const f=await gFindFile();if(f){fid=f.id;await idbPutKey('gdriveFileId',fid);}}
+    if(!fid){prog.remove();toast('Aucune sauvegarde trouvée dans ce Google Drive');return;}
+    const text=await gReadFile(fid);prog.remove();
+    if(!text){toast('Fichier Drive illisible');return;}
+    const pkg=JSON.parse(text);
+    showGate({title:'Mot de passe',sub:'Entre le mot de passe de ta sauvegarde Google Drive pour la déchiffrer.',create:false,onSubmit:async(pw)=>{try{const data=await decryptPkg(pkg,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;gConnected=true;await idbPutKey('gdriveOn',1);await saveState();document.querySelectorAll('.lock').forEach(l=>l.remove());view={name:'home'};setNav();render();toast('✅ Restauré depuis Google Drive');return null;}catch(e){return 'Mot de passe incorrect';}}});
+  }catch(e){prog.remove();toast('Connexion Google impossible — réessaie');}
 }
 function showQuickGate(stored,hasPin,hasBio,pwFallback){
   const lk=document.createElement('div');lk.className='lock';
@@ -1375,7 +1392,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v42</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v43</div>`;
   document.body.appendChild(lk);
   const err=lk.querySelector('#qErr');
   let keyh=null;
@@ -1426,7 +1443,6 @@ function setPinFlow(onDone){
 
 /* ---------------- Barre d'outils ---------------- */
 document.addEventListener('pointerdown',e=>{if(e.target.closest('button,.member-card,.loy-tile,.add-tile,.stat,.cchip,[data-go],[data-member],[data-day],.task-check'))haptic(7);},{passive:true});
-document.getElementById('btnSync').onclick=()=>doSync();
 document.getElementById('btnSettings').onclick=()=>settingsModal();
 document.getElementById('btnSaveFile').onclick=()=>saveToFile();
 document.getElementById('btnOpen').onclick=()=>openFromFile();
@@ -1437,9 +1453,9 @@ document.getElementById('btnOpen').onclick=()=>openFromFile();
   requestPersistence();
   const stored=await idbGet();
   if(!stored){
-    showGate({title:'Protège tes données',sub:'Nouveau sur cet appareil ? Choisis un mot de passe pour démarrer. Tu as déjà un fichier (iCloud/OneDrive) ? Touche « J\'ai déjà un fichier ».',create:true,secondaryLabel:'📂 J\'ai déjà un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{masterPw=pw;state=JSON.parse(JSON.stringify(EMPTY));await saveState();render();return null;}});
+    showGate({title:'Protège tes données',sub:'Nouveau ? Choisis un mot de passe pour démarrer. Tu utilises déjà Famio sur un autre appareil ? Touche « Restaurer depuis Google Drive ».',create:true,thirdLabel:'☁️ Restaurer depuis Google Drive',onThird:restoreFromDrive,secondaryLabel:'📂 Ouvrir un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{masterPw=pw;state=JSON.parse(JSON.stringify(EMPTY));await saveState();render();return null;}});
   }else if(stored.enc){
-    const pwGate=()=>showGate({title:'Famio',sub:'Entre ton mot de passe',create:false,secondaryLabel:'📂 Ouvrir un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{try{const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;await afterUnlock();return null;}catch(e){return 'Mot de passe incorrect';}}});
+    const pwGate=()=>showGate({title:'Famio',sub:'Entre ton mot de passe',create:false,thirdLabel:'☁️ Restaurer depuis Google Drive',onThird:restoreFromDrive,secondaryLabel:'📂 Ouvrir un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{try{const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;await afterUnlock();return null;}catch(e){return 'Mot de passe incorrect';}}});
     const pinRec=await idbGetKey(KEY_PIN).catch(()=>null);
     const bioRec=await idbGetKey(KEY_BIO).catch(()=>null);
     const hasPin=!!(pinRec&&pinRec.fails<5), hasBio=!!bioRec;
