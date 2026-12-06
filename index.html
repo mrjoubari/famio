@@ -221,7 +221,7 @@
   .ecard .erow{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:14px}
   .ecard .erow .k{color:var(--muted);min-width:120px;font-weight:600}
 
-  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:80;box-shadow:var(--shadow);opacity:0;transition:.25s;pointer-events:none;max-width:90%}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:100000;box-shadow:var(--shadow);opacity:0;transition:.25s;pointer-events:none;max-width:90%}
   .toast.show{opacity:1}
   input[type=file]{display:none}
   .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;z-index:90;padding:20px}
@@ -276,7 +276,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v48</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v49</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
   <button class="icon-btn" id="btnOpen" title="Ouvrir un fichier de données">📂</button>
@@ -336,12 +336,13 @@ function esc(s){return(s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;'
 function initials(name){return(name||'?').split(' ').map(w=>w[0]).filter(Boolean).slice(0,2).join('').toUpperCase();}
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),2200);}
 function haptic(p){try{if(navigator.vibrate)navigator.vibrate(p||8);}catch(e){}}
+let _z=1000;function topZ(){_z+=1;return _z;}
 function avatarHTML(m,cls=''){if(m&&m.photo)return`<div class="avatar ${cls}"><img src="${m.photo}" alt=""></div>`;return`<div class="avatar ${cls}">${m&&m.name?esc(initials(m.name)):'👤'}</div>`;}
 function memberName(id){const m=state.members.find(x=>x.id===id);return m?m.name:'';}
 function resizeImage(file,max,quality){return new Promise((res,rej)=>{const r=new FileReader();r.onerror=()=>rej(new Error('read'));r.onload=()=>{const img=new Image();img.onerror=()=>rej(new Error('decode'));img.onload=()=>{try{let{width:w,height:h}=img;if(w>h){if(w>max){h=h*max/w;w=max;}}else{if(h>max){w=w*max/h;h=max;}}const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(img,0,0,w,h);res(c.toDataURL('image/jpeg',quality));}catch(e){rej(e);}};img.src=r.result;};r.readAsDataURL(file);});}
 function withTimeout(promise,ms){return Promise.race([promise,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),ms))]);}
 function pickFile(accept,cb){const i=document.createElement('input');i.type='file';i.accept=accept;i.onchange=e=>{if(e.target.files[0])cb(e.target.files[0]);};i.click();}
-function openImage(src){const lb=document.createElement('div');lb.className='lightbox';lb.innerHTML=`<img src="${src}">`;lb.onclick=()=>lb.remove();document.body.appendChild(lb);}
+function openImage(src){const lb=document.createElement('div');lb.className='lightbox';lb.innerHTML=`<img src="${src}">`;lb.onclick=()=>lb.remove();document.body.appendChild(lb);lb.style.zIndex=topZ();}
 
 const CATS={rdv:{label:'Santé',emoji:'🩺',color:'#2563eb'},vacances:{label:'Vacances',emoji:'🏖️',color:'#16a34a'},scolaire:{label:'École',emoji:'🎒',color:'#ea8800'},prive:{label:'Famille',emoji:'🎉',color:'#8b5cf6'},maison:{label:'Maison',emoji:'🔧',color:'#dc2626'},autre:{label:'Autre',emoji:'📌',color:'#64748b'}};
 const ANNIV={label:'Anniversaire',emoji:'🎂',color:'#db2777'};
@@ -648,7 +649,7 @@ function loyaltyScan(id){
       <div class="hint2">Présente ce code à la caisse pour le scan 🛒</div>
     </div>
     <div class="loy-foot"><button class="btn ghost" id="loyEdit">Modifier</button><button class="btn primary" id="loyClose">Fermer</button></div>`;
-  document.body.appendChild(ov);
+  document.body.appendChild(ov);ov.style.zIndex=topZ();
   ov.querySelector('#loyClose').onclick=()=>ov.remove();
   ov.querySelector('#loyEdit').onclick=()=>{ov.remove();loyaltyForm(id);};
 }
@@ -978,7 +979,7 @@ async function scanSchoolCalendar(memberId){
     schoolCalReview(events,memberId);
   });
 }
-function scanSchoolProgress(show,pct){let o=document.getElementById('scanov');if(show){if(!o){o=document.createElement('div');o.id='scanov';o.className='lock';o.innerHTML=`<div class="logo">📷</div><h2>Lecture du calendrier…</h2><div id="scanpct" style="color:var(--muted)">Préparation…</div><div style="color:var(--muted);font-size:13px;max-width:320px;text-align:center">La lecture se fait sur ton appareil. Ça peut prendre jusqu'à une minute.</div>`;document.body.appendChild(o);}if(pct!=null)o.querySelector('#scanpct').textContent=pct+' %';}else if(o)o.remove();}
+function scanSchoolProgress(show,pct){let o=document.getElementById('scanov');if(show){if(!o){o=document.createElement('div');o.id='scanov';o.className='lock';o.innerHTML=`<div class="logo">📷</div><h2>Lecture du calendrier…</h2><div id="scanpct" style="color:var(--muted)">Préparation…</div><div style="color:var(--muted);font-size:13px;max-width:320px;text-align:center">La lecture se fait sur ton appareil. Ça peut prendre jusqu'à une minute.</div>`;document.body.appendChild(o);o.style.zIndex=topZ();}if(pct!=null)o.querySelector('#scanpct').textContent=pct+' %';}else if(o)o.remove();}
 function schoolCalReview(events,memberId){
   const rows=events.length?events.map((e,i)=>`<label style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)"><input type="checkbox" data-evchk="${i}" checked style="width:auto;flex:none"><div style="flex:1"><input data-evttl="${i}" value="${esc(e.title)}" style="width:100%;font-weight:600;padding:7px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)"><div style="color:var(--muted);font-size:13px;margin-top:3px">📅 ${e.endDate?`${esc(fmtDate(e.date))} → ${esc(fmtDate(e.endDate))}`:esc(fmtDate(e.date))}</div></div></label>`).join(''):`<div class="hint">Aucune date reconnue. Prends une photo bien nette et cadrée sur la liste des dates (pas les petits calendriers du mois), ou ajoute les événements à la main.</div>`;
   const body=`<div class="hint" style="margin-bottom:10px">Vérifie et corrige si besoin avant d'ajouter. Les vacances s'affichent en vert, le reste en orange. ⚠️ Ceci remplacera le calendrier scolaire déjà chargé.</div>${rows}`;
@@ -1174,7 +1175,7 @@ function bind(){
 function openModal(title,bodyHTML,onSave,saveLabel){
   const ov=document.createElement('div');ov.className='overlay';
   ov.innerHTML=`<div class="modal"><header><h3>${title}</h3><button class="close">✕</button></header><div class="body">${bodyHTML}</div>${onSave?`<footer><button class="btn ghost" data-cancel>Annuler</button><button class="btn primary" data-save>${saveLabel||'Enregistrer'}</button></footer>`:''}</div>`;
-  document.body.appendChild(ov);const close=()=>ov.remove();
+  document.body.appendChild(ov);ov.style.zIndex=topZ();const close=()=>ov.remove();
   ov.querySelector('.close').onclick=close;const c=ov.querySelector('[data-cancel]');if(c)c.onclick=close;ov.onclick=e=>{if(e.target===ov)close();};
   const s=ov.querySelector('[data-save]');if(s)s.onclick=async()=>{const ok=await onSave(ov);if(ok!==false)close();};return ov;
 }
@@ -1251,7 +1252,7 @@ function loadTesseract(){
 function scanProgress(show,pct){
   let o=document.getElementById('scanov');
   if(show){
-    if(!o){o=document.createElement('div');o.id='scanov';o.className='lock';o.innerHTML=`<div class="logo">📷</div><h2>Lecture de l'ordonnance…</h2><div id="scanpct" style="color:var(--muted)">Préparation…</div><div style="color:var(--muted);font-size:13px;max-width:320px;text-align:center">La lecture se fait sur ton appareil. Ça peut prendre jusqu'à une minute.</div>`;document.body.appendChild(o);}
+    if(!o){o=document.createElement('div');o.id='scanov';o.className='lock';o.innerHTML=`<div class="logo">📷</div><h2>Lecture de l'ordonnance…</h2><div id="scanpct" style="color:var(--muted)">Préparation…</div><div style="color:var(--muted);font-size:13px;max-width:320px;text-align:center">La lecture se fait sur ton appareil. Ça peut prendre jusqu'à une minute.</div>`;document.body.appendChild(o);o.style.zIndex=topZ();}
     if(pct!=null)o.querySelector('#scanpct').textContent=pct+' %';
   }else if(o)o.remove();
 }
@@ -1362,7 +1363,7 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v48</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v49</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
@@ -1384,8 +1385,8 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     ${thirdLabel?`<button class="btn soft" id="gThird" style="width:260px">${esc(thirdLabel)}</button>`:''}
     ${secondaryLabel?`<button class="btn ghost" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v48</div>`;
-  document.body.appendChild(lk);
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v49</div>`;
+  document.body.appendChild(lk);lk.style.zIndex=topZ();
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
     if(create){if(pw.length<4){err.textContent='4 caractères minimum';return;}if(pw!==lk.querySelector('#g2').value){err.textContent='Les mots de passe ne correspondent pas';return;}}
@@ -1425,8 +1426,8 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v48</div>`;
-  document.body.appendChild(lk);
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v49</div>`;
+  document.body.appendChild(lk);lk.style.zIndex=topZ();
   const err=lk.querySelector('#qErr');
   let keyh=null;
   const cleanup=()=>{if(keyh){window.removeEventListener('keydown',keyh);keyh=null;}};
@@ -1467,7 +1468,7 @@ function setPinFlow(onDone){
   let first=null;
   const lk=document.createElement('div');lk.className='lock';
   lk.innerHTML=`<div class="logo">🔑</div><h2>Code PIN</h2><div style="color:var(--muted);margin-bottom:4px" id="pinMsg">Choisis ton code à 4 chiffres</div><div id="padHost"></div><div class="err" id="pinErr"></div><button class="qlink" id="pinCancel">Annuler</button>`;
-  document.body.appendChild(lk);
+  document.body.appendChild(lk);lk.style.zIndex=topZ();
   const host=lk.querySelector('#padHost'),msg=lk.querySelector('#pinMsg'),perr=lk.querySelector('#pinErr');
   const mount=()=>{host.innerHTML='';const {el}=pinPad({expect:4,onComplete:async(code,api)=>{perr.textContent='';if(first==null){first=code;msg.textContent='Confirme ton code';api.clear();}else if(code!==first){perr.textContent='Les codes ne correspondent pas, recommence';first=null;msg.textContent='Choisis ton code à 4 chiffres';api.shake();api.clear();}else{await pinEnable(code);lk.remove();onDone&&onDone();}}});host.appendChild(el);};
   mount();
