@@ -276,7 +276,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v41</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v42</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSync" title="Synchroniser">🔄</button>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
@@ -317,6 +317,7 @@ async function saveState(){
     const pkg=await encryptPkg(state,masterPw);
     await idbPut(pkg);
     if(fileHandle){try{const w=await fileHandle.createWritable();await w.write(JSON.stringify(pkg));await w.close();}catch(e){console.warn('écriture fichier',e);}}
+    if(typeof gPushSoon==='function')gPushSoon();
   }catch(e){console.warn('Sauvegarde impossible',e);toast('⚠️ Sauvegarde impossible');}
 }
 
@@ -451,6 +452,7 @@ async function afterUnlock(){
   await restoreFileHandle();
   document.querySelectorAll('.lock').forEach(l=>l.remove());
   view={name:'home'};setNav();render();maybeNotify();
+  try{gClientId=await idbGetKey('gdriveClientId')||((state.settings||{}).gdriveClientId||null);if(gClientId&&!(await idbGetKey('gdriveClientId')))await idbPutKey('gdriveClientId',gClientId);if(await idbGetKey('gdriveOn')){gConnected=true;gFileId=await idbGetKey('gdriveFileId');gSync(true);}}catch(e){}
   if(fileHandle){try{const perm=await fileHandle.queryPermission({mode:'readwrite'});if(perm==='granted')await syncNow(true);}catch(e){}}
 }
 let syncing=false;
@@ -478,6 +480,49 @@ async function syncNow(silent){
     if(!silent)toast('✅ Synchronisé');
   }catch(e){console.warn('sync',e);if(!silent)toast('⚠️ Synchro impossible');}
   finally{syncing=false;}
+}
+
+/* ---------------- Synchro Google Drive (automatique) ---------------- */
+const GSI_SRC='https://accounts.google.com/gsi/client';
+const GSCOPE='https://www.googleapis.com/auth/drive.file';
+let gClientId=null,gTokenClient=null,gToken=null,gTokenExp=0,gFileId=null,gConnected=false,gSyncing=false,gPushT=null;
+function loadGIS(){return new Promise((res,rej)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return res();const s=document.createElement('script');s.src=GSI_SRC;s.async=true;s.onload=()=>res();s.onerror=()=>rej(new Error('gsi'));document.head.appendChild(s);});}
+async function gInit(){if(!gClientId)gClientId=await idbGetKey('gdriveClientId');if(!gClientId)throw new Error('noclient');await loadGIS();if(!gTokenClient)gTokenClient=google.accounts.oauth2.initTokenClient({client_id:gClientId,scope:GSCOPE,callback:()=>{}});}
+function gGetToken(interactive){return new Promise((res,rej)=>{if(gToken&&Date.now()<gTokenExp-60000)return res(gToken);const to=setTimeout(()=>rej(new Error('token-timeout')),interactive?120000:8000);gTokenClient.callback=r=>{clearTimeout(to);if(r.error){rej(new Error(r.error));return;}gToken=r.access_token;gTokenExp=Date.now()+((r.expires_in||3600)*1000);res(gToken);};try{gTokenClient.requestAccessToken({prompt:interactive?'consent':''});}catch(e){clearTimeout(to);rej(e);}});}
+async function gApi(url,opts,interactive){const t=await gGetToken(!!interactive);opts=opts||{};opts.headers=Object.assign({Authorization:'Bearer '+t},opts.headers||{});let r=await fetch(url,opts);if(r.status===401){gToken=null;const t2=await gGetToken(false);opts.headers.Authorization='Bearer '+t2;r=await fetch(url,opts);}return r;}
+async function gFindFile(){const r=await gApi(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent("name='famio.famdb' and trashed=false")}&spaces=drive&fields=files(id,modifiedTime)`);const j=await r.json();return(j.files&&j.files[0])||null;}
+async function gReadFile(id){const r=await gApi(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`);return r.ok?await r.text():null;}
+async function gCreateFile(text){const b='fam'+Math.random().toString(16).slice(2);const meta={name:'famio.famdb',mimeType:'application/octet-stream'};const body=`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/octet-stream\r\n\r\n${text}\r\n--${b}--`;const r=await gApi(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id`,{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});const j=await r.json();return j.id;}
+async function gUpdateFile(id,text){const r=await gApi(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/octet-stream'},body:text});return r.ok;}
+async function gSync(silent,interactive){
+  if(masterPw==null||gSyncing)return;
+  if(!gConnected&&!interactive)return;
+  gSyncing=true;
+  try{
+    if(!silent)toast('Synchronisation Google Drive…');
+    await gInit();
+    if(interactive)await gGetToken(true);
+    if(!gFileId)gFileId=await idbGetKey('gdriveFileId');
+    if(!gFileId){const f=await gFindFile();if(f){gFileId=f.id;await idbPutKey('gdriveFileId',gFileId);}}
+    if(gFileId){const text=await gReadFile(gFileId);if(text){try{const pkg=JSON.parse(text);if(pkg&&pkg.enc){const incoming=await decryptPkg(pkg,masterPw);state=mergeState(state,incoming);}}catch(e){}}}
+    state._meta={updated:Date.now()};
+    const blob=JSON.stringify(await encryptPkg(state,masterPw));
+    if(gFileId){await gUpdateFile(gFileId,blob);}else{gFileId=await gCreateFile(blob);await idbPutKey('gdriveFileId',gFileId);}
+    gConnected=true;await idbPutKey('gdriveOn',1);
+    state.settings=state.settings||{};state.settings.lastSync=new Date().toISOString();
+    await saveState();render();
+    if(!silent)toast('✅ Synchronisé');
+  }catch(e){console.warn('gSync',e);if(!silent){if(/noclient/.test(e.message))toast('Configure Google Drive dans Réglages');else toast('⚠️ Google Drive : reconnecte ton compte');}}
+  finally{gSyncing=false;}
+}
+function gPushSoon(){if(!gConnected||gSyncing||masterPw==null)return;clearTimeout(gPushT);gPushT=setTimeout(()=>gSync(true),4000);}
+async function gConnect(){try{await gInit();}catch(e){toast('Entre d\'abord l\'identifiant Google (Réglages)');return;}await gSync(false,true);}
+function gDisconnect(){gConnected=false;gToken=null;gTokenExp=0;idbDelKey('gdriveOn');try{if(gToken)google.accounts.oauth2.revoke(gToken);}catch(e){}toast('Google Drive déconnecté');}
+function doSync(){if(gConnected)gSync(false);else syncNow(false);}
+function gdriveSetup(onDone){
+  const body=`<div class="hint" style="margin-bottom:10px">Colle ici l'<b>identifiant client Google</b> (Client ID) obtenu en suivant le guide « Activer Google Drive ». Il finit par <code>.apps.googleusercontent.com</code>.</div><div class="field"><label>Google Client ID</label><input id="gid" placeholder="…apps.googleusercontent.com" autocomplete="off"></div>`;
+  const ov=openModal('Configurer Google Drive',body,async(ov)=>{const id=val(ov,'gid');if(!id||!/apps\.googleusercontent\.com/.test(id)){toast('Identifiant invalide');return false;}gClientId=id.trim();gTokenClient=null;await idbPutKey('gdriveClientId',gClientId);state.settings=state.settings||{};state.settings.gdriveClientId=gClientId;await saveState();toast('Identifiant enregistré');onDone&&onDone();});
+  const pre=(state.settings&&state.settings.gdriveClientId)||'';idbGetKey('gdriveClientId').then(v=>{const el=ov.querySelector('#gid');if(el&&(v||pre))el.value=v||pre;});
 }
 
 /* ---------------- Navigation ---------------- */
@@ -1027,7 +1072,7 @@ function bind(){
   qa('[data-member]').forEach(el=>el.onclick=()=>{view={name:'member',id:el.dataset.member,tab:'sante'};setNav();render();});
   qa('[data-go]').forEach(el=>el.onclick=()=>{const g=el.dataset.go;if(g==='calendar'){const n=new Date();view={name:'calendar',y:n.getFullYear(),m:n.getMonth(),mode:'mois'};}else view={name:g};setNav();render();});
   const hb=q('#homeBackup');if(hb)hb.onclick=()=>saveToFile();
-  const hs=q('#homeSync');if(hs)hs.onclick=()=>syncNow(false);
+  const hs=q('#homeSync');if(hs)hs.onclick=()=>doSync();
   const add=q('#addMember');if(add)add.onclick=()=>memberModal();
   const back=q('#back');if(back)back.onclick=()=>{view={name:'members'};setNav();render();};
   qa('.tabs button').forEach(b=>b.onclick=()=>{view.tab=b.dataset.tab;render();});
@@ -1282,16 +1327,18 @@ function settingsModal(){
     <div class="setrow"><div><div class="st">💾 Fichier de données (chiffré)</div><div class="sd">${fileInfo}</div></div><div style="white-space:nowrap"><button class="btn primary sm" id="sSave">Enregistrer</button> <button class="btn ghost sm" id="sOpen">Ouvrir</button></div></div>
     <div class="setrow"><div><div class="st">🔑 Mot de passe</div><div class="sd">Change le mot de passe de chiffrement</div></div><div><button class="btn ghost sm" id="sPw">Changer</button></div></div>
     <div class="setrow"><div><div class="st">⚡ Connexion rapide</div><div class="sd">Ouvre Famio avec Face ID / Touch ID ou un code PIN, sans retaper le mot de passe. Le mot de passe reste le secours.</div></div><div style="white-space:nowrap" id="quickBtns"></div></div>
+    <div class="setrow"><div><div class="st">☁️ Synchro Google Drive</div><div class="sd" id="gdSd">Synchronisation automatique et chiffrée entre tes appareils via ton Google Drive.</div></div><div style="white-space:nowrap" id="gdBtns"></div></div>
     <div class="setrow"><div><div class="st">🔔 Notifications</div><div class="sd">Rappels quand l'appli est ouverte</div></div><div><button class="btn ${notifOn?'ghost':'primary'} sm" id="toggleNotif">${notifOn?'Activées ✓':'Activer'}</button></div></div>
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v41</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v42</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
   ov.querySelector('#sPw').onclick=()=>showGate({title:'Nouveau mot de passe',sub:'Choisis un nouveau mot de passe. Note-le bien.',create:true,allowCancel:true,onSubmit:async(pw)=>{masterPw=pw;await saveState();await quickClear();toast('Mot de passe changé. Reconfigure la connexion rapide si besoin.');return null;}});
   (async()=>{const box=ov.querySelector('#quickBtns');if(!box)return;const paint=async()=>{const pin=await idbGetKey(KEY_PIN).catch(()=>null);const bio=await idbGetKey(KEY_BIO).catch(()=>null);const bsup=await bioSupported();let h='';if(bio)h+='<button class="btn ghost sm" id="qBioOff">Face ID ✓</button> ';else if(bsup)h+='<button class="btn primary sm" id="qBioOn">Activer Face ID</button> ';if(pin)h+='<button class="btn ghost sm" id="qPinOff">Code ✓</button>';else h+='<button class="btn primary sm" id="qPinOn">Code PIN</button>';box.innerHTML=h;const on=box.querySelector('#qBioOn');if(on)on.onclick=async()=>{on.disabled=true;on.textContent='…';try{await bioEnable();toast('Face ID activé ✅');}catch(e){toast('Face ID non disponible sur cet appareil');}paint();};const off=box.querySelector('#qBioOff');if(off)off.onclick=async()=>{if(confirm('Désactiver le déverrouillage Face ID / Touch ID ?')){await idbDelKey(KEY_BIO);toast('Désactivé');paint();}};const pon=box.querySelector('#qPinOn');if(pon)pon.onclick=()=>setPinFlow(()=>{toast('Code PIN activé ✅');paint();});const poff=box.querySelector('#qPinOff');if(poff)poff.onclick=async()=>{if(confirm('Supprimer le code PIN ?')){await idbDelKey(KEY_PIN);toast('Code PIN supprimé');paint();}};};paint();})();
+  (async()=>{const box=ov.querySelector('#gdBtns'),sd=ov.querySelector('#gdSd');if(!box)return;const paint=async()=>{const cid=await idbGetKey('gdriveClientId').catch(()=>null);const on=await idbGetKey('gdriveOn').catch(()=>null);let h='';if(!cid)h='<button class="btn primary sm" id="gdCfg">Configurer</button>';else if(on)h='<button class="btn ghost sm" id="gdOff">Connecté ✓</button>';else h='<button class="btn primary sm" id="gdConn">Connecter</button> <button class="btn ghost sm" id="gdCfg2">ID</button>';box.innerHTML=h;const ls=(state.settings||{}).lastSync;if(sd&&on)sd.textContent='Synchro auto active'+(ls?' · dernière : '+fmtWhen(ls):'')+'.';const cfg=box.querySelector('#gdCfg')||box.querySelector('#gdCfg2');if(cfg)cfg.onclick=()=>gdriveSetup(()=>paint());const cn=box.querySelector('#gdConn');if(cn)cn.onclick=async()=>{cn.disabled=true;cn.textContent='…';await gConnect();paint();};const of=box.querySelector('#gdOff');if(of)of.onclick=()=>{if(confirm('Déconnecter Google Drive sur cet appareil ?')){gDisconnect();paint();}};};paint();})();
   ov.querySelector('#resetAll').onclick=async()=>{if(confirm('Effacer TOUTES les données (membres, santé, école, tâches…) ? Action irréversible.')&&confirm('Dernière confirmation : tout effacer ?')){const keep=state.settings;state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),{settings:keep});await saveState();await quickClear();ov.remove();view={name:'home'};setNav();render();toast('Toutes les données ont été effacées');}};
   const tn=ov.querySelector('#toggleNotif');tn.onclick=async()=>{if(notifOn){s.notif=false;await saveState();ov.remove();settingsModal();return;}if(!('Notification'in window)){toast('Notifications non supportées ici');return;}const p=await Notification.requestPermission();if(p==='granted'){s.notif=true;await saveState();ov.remove();settingsModal();toast('Notifications activées');}else toast('Permission refusée');};
 }
@@ -1306,7 +1353,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     <button class="btn primary" id="gOk" style="width:260px">${create?'Créer':'Déverrouiller'}</button>
     ${secondaryLabel?`<button class="btn soft" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v41</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v42</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1328,7 +1375,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v41</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v42</div>`;
   document.body.appendChild(lk);
   const err=lk.querySelector('#qErr');
   let keyh=null;
@@ -1379,7 +1426,7 @@ function setPinFlow(onDone){
 
 /* ---------------- Barre d'outils ---------------- */
 document.addEventListener('pointerdown',e=>{if(e.target.closest('button,.member-card,.loy-tile,.add-tile,.stat,.cchip,[data-go],[data-member],[data-day],.task-check'))haptic(7);},{passive:true});
-document.getElementById('btnSync').onclick=()=>syncNow(false);
+document.getElementById('btnSync').onclick=()=>doSync();
 document.getElementById('btnSettings').onclick=()=>settingsModal();
 document.getElementById('btnSaveFile').onclick=()=>saveToFile();
 document.getElementById('btnOpen').onclick=()=>openFromFile();
