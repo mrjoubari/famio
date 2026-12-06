@@ -276,7 +276,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v37</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v41</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSync" title="Synchroniser">🔄</button>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
@@ -297,7 +297,8 @@
 <script>
 /* ---------------- Stockage local (IndexedDB) ---------------- */
 const DB_NAME='familleDB', STORE='app', KEY='state';
-const EMPTY={members:[],health:[],events:[],vaccines:[],measurements:[],vision:[],tasks:[],courses:[],loyalty:[],timetables:{},settings:{}};
+const EMPTY={members:[],health:[],events:[],vaccines:[],measurements:[],vision:[],tasks:[],courses:[],loyalty:[],documents:[],timetables:{},settings:{}};
+const DOC_TYPES=["Carte d'identité",'Passeport','Titre de séjour','Visa','Permis de conduire','Carte Vitale','Assurance','Acte de naissance','Autre'];
 let state=JSON.parse(JSON.stringify(EMPTY));
 
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
@@ -348,11 +349,13 @@ function catInfo(k){return k==='anniv'?ANNIV:(CATS[k]||CATS.autre);}
 function passFilter(k){return !view.filter||view.filter===k;}
 const RELGROUPS=[
  {g:'foyer',label:'👨‍👩‍👧‍👦 Foyer',rels:[['papa','Papa'],['maman','Maman'],['enfant','Enfant']]},
- {g:'pat',label:'🧓 Côté Papa',rels:[['gp_pat','Grand-père (papa du Papa)'],['gm_pat','Grand-mère (maman du Papa)'],['oncle_pat','Oncle (côté Papa)'],['tante_pat','Tante (côté Papa)'],['cousin_pat','Cousin / Cousine (côté Papa)']]},
- {g:'mat',label:'🧓 Côté Maman',rels:[['gp_mat','Grand-père (papa de Maman)'],['gm_mat','Grand-mère (maman de Maman)'],['oncle_mat','Oncle (côté Maman)'],['tante_mat','Tante (côté Maman)'],['cousin_mat','Cousin / Cousine (côté Maman)']]},
+ {g:'pat',label:'🧓 Côté Papa',rels:[['parent_pat','Parent de Papa'],['sib_pat','Frère ou sœur de Papa'],['nibling_pat','Enfant d\'un frère/sœur de Papa']]},
+ {g:'mat',label:'🧓 Côté Maman',rels:[['parent_mat','Parent de Maman'],['sib_mat','Frère ou sœur de Maman'],['nibling_mat','Enfant d\'un frère/sœur de Maman']]},
  {g:'autre',label:'👤 Autre',rels:[['autre','Autre']]}
 ];
 const REL_LABEL={},REL_GROUP={};RELGROUPS.forEach(gr=>gr.rels.forEach(([k,l])=>{REL_LABEL[k]=l;REL_GROUP[k]=gr.g;}));
+const REL_LEGACY={gp_pat:'parent_pat',gm_pat:'parent_pat',oncle_pat:'sib_pat',tante_pat:'sib_pat',cousin_pat:'nibling_pat',gp_mat:'parent_mat',gm_mat:'parent_mat',oncle_mat:'sib_mat',tante_mat:'sib_mat',cousin_mat:'nibling_mat'};
+Object.keys(REL_LEGACY).forEach(k=>{REL_LABEL[k]=REL_LABEL[REL_LEGACY[k]];REL_GROUP[k]=REL_GROUP[REL_LEGACY[k]];});
 
 function isTreatmentActive(h){return !h.endDate||parseD(h.endDate)>=new Date(new Date().toDateString());}
 function activeMeds(){const out=[];state.health.forEach(h=>{if(isTreatmentActive(h))(h.meds||[]).forEach(md=>out.push({med:md,health:h}));});return out;}
@@ -362,6 +365,7 @@ function computeReminders(){
   const out=[];const today=todayStr();
   state.events.filter(e=>e.category==='rdv'&&e.date).forEach(e=>{const dd=daysBetween(e.date,today);if(dd>=0&&dd<=7)out.push({icon:'🩺',urgent:dd<=1,text:`${e.title}${memberName(e.memberId)?' ('+memberName(e.memberId)+')':''} — ${dd===0?"aujourd'hui":dd===1?'demain':'le '+fmtDate(e.date)}`});});
   (state.vaccines||[]).filter(v=>v.nextDate).forEach(v=>{const dd=daysBetween(v.nextDate,today);if(dd<=30)out.push({icon:'💉',urgent:dd<=0,text:`Rappel vaccin ${v.name} (${memberName(v.memberId)}) — ${dd<0?'en retard ('+fmtDate(v.nextDate)+')':dd===0?"aujourd'hui":'le '+fmtDate(v.nextDate)}`});});
+  (state.documents||[]).filter(d=>d.expiry).forEach(d=>{const dd=daysBetween(d.expiry,today);const rem=d.remind||60;if(dd<=rem)out.push({icon:'📄',urgent:dd<=14,text:`${d.type} (${memberName(d.memberId)}) — ${dd<0?'expiré ('+fmtDate(d.expiry)+')':dd===0?"expire aujourd'hui":'expire le '+fmtDate(d.expiry)}`});});
   out.sort((a,b)=>(b.urgent?1:0)-(a.urgent?1:0));
   return out;
 }
@@ -482,7 +486,7 @@ document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{if(b.dataset.
 function setNav(){const map={home:'home',member:'members',members:'members',health:'health',calendar:'calendar',tasks:'tasks',courses:'courses'};document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===map[view.name]));}
 
 let _migrated=false;
-function migrateState(){let ch=false;(state.events||[]).forEach(e=>{if(e.src==='school2627'&&/vacances/i.test(e.title||'')&&e.category!=='vacances'){e.category='vacances';ch=true;}});return ch;}
+function migrateState(){let ch=false;(state.events||[]).forEach(e=>{if(e.src==='school2627'&&/vacances/i.test(e.title||'')&&e.category!=='vacances'){e.category='vacances';ch=true;}});(state.members||[]).forEach(m=>{if(m.relation&&REL_LEGACY[m.relation]){m.relation=REL_LEGACY[m.relation];ch=true;}});return ch;}
 function render(){const app=document.getElementById('app');
   if(!_migrated){_migrated=true;if(migrateState()&&masterPw)saveState();}
   if(view.name==='home')app.innerHTML=renderHome();
@@ -502,6 +506,7 @@ function upcomingItems(){
   state.events.forEach(e=>{if(!e.date)return;const dd=daysBetween(e.date,today);if(dd>=0&&dd<=7){const c=CATS[e.category]||CATS.autre;out.push({sort:e.date,icon:c.emoji,text:`${e.title}${memberName(e.memberId)?' · '+memberName(e.memberId):''}`,lbl:label(e.date),urgent:dd<=1});}});
   state.members.forEach(m=>{const b=parseD(m.dob);if(!b)return;const n=new Date();let nb=new Date(n.getFullYear(),b.getMonth(),b.getDate());if(nb<new Date(n.toDateString()))nb=new Date(n.getFullYear()+1,b.getMonth(),b.getDate());const ds=ymd(nb);const dd=daysBetween(ds,today);if(dd>=0&&dd<=7)out.push({sort:ds,icon:'🎂',text:`Anniversaire de ${m.name.split(' ')[0]}`,lbl:label(ds),urgent:dd<=1});});
   (state.vaccines||[]).forEach(v=>{if(!v.nextDate)return;const dd=daysBetween(v.nextDate,today);if(dd<=14)out.push({sort:v.nextDate,icon:'💉',text:`Rappel vaccin ${v.name} · ${memberName(v.memberId)}`,lbl:label(v.nextDate),urgent:dd<=0});});
+  (state.documents||[]).forEach(d=>{if(!d.expiry)return;const dd=daysBetween(d.expiry,today);const rem=d.remind||60;if(dd<=rem&&dd>=-30)out.push({sort:d.expiry,icon:'📄',text:`${d.type} à renouveler · ${memberName(d.memberId)}`,lbl:dd<0?'expiré':label(d.expiry),urgent:dd<=14});});
   out.sort((a,b)=>(a.sort||'').localeCompare(b.sort||''));
   return out;
 }
@@ -620,9 +625,9 @@ function renderMember(id){
   const hasTT=state.timetables&&state.timetables[m.id]&&state.timetables[m.id].length;
   const T=[['sante','🏥 Santé']];
   if(m.scolarise||hasTT)T.push(['ecole','📚 École']);
-  T.push(['vaccins','💉 Vaccins'],['vue','👓 Vue'],['croissance','📈 Croissance'],['rdv','🩺 RDV'],['infos','ℹ️ Infos']);
+  T.push(['vaccins','💉 Vaccins'],['vue','👓 Vue'],['croissance','📈 Croissance'],['rdv','🩺 RDV'],['papiers','📄 Papiers'],['infos','ℹ️ Infos']);
   const tabs=`<div class="tabs">${T.map(([k,l])=>`<button data-tab="${k}" class="${tab===k?'active':''}">${l}</button>`).join('')}</div>`;
-  let body= tab==='sante'?renderSante(m):tab==='ecole'?renderSchool(m):tab==='vaccins'?renderVaccines(m):tab==='vue'?renderVision(m):tab==='croissance'?renderGrowth(m):tab==='rdv'?renderRDV(m):renderInfos(m);
+  let body= tab==='sante'?renderSante(m):tab==='ecole'?renderSchool(m):tab==='vaccins'?renderVaccines(m):tab==='vue'?renderVision(m):tab==='croissance'?renderGrowth(m):tab==='rdv'?renderRDV(m):tab==='papiers'?renderDocuments(m):renderInfos(m);
   return `<button class="back" id="back">← Retour</button>${hero}${tabs}<div style="margin-top:16px">${body}</div>`;
 }
 
@@ -647,6 +652,33 @@ function renderVaccines(m){
   let html=`<div class="list-add"><button class="btn primary" id="addVac">+ Ajouter un vaccin</button></div>`;
   html+=list.length?list.map(card).join(''):`<div class="empty"><div class="big">💉</div>Aucun vaccin enregistré</div>`;
   return html;
+}
+function renderDocuments(m){
+  const today=todayStr();
+  const list=(state.documents||[]).filter(d=>d.memberId===m.id).sort((a,b)=>(a.expiry||'9999').localeCompare(b.expiry||'9999'));
+  const card=d=>{const dd=d.expiry?daysBetween(d.expiry,today):null;const rem=d.remind||60;let badge='';
+    if(dd!=null){if(dd<0)badge=`<span class="chip care">⚠ Expiré le ${fmtDate(d.expiry)}</span>`;else if(dd<=rem)badge=`<span class="chip care">Expire dans ${dd} j</span>`;else badge=`<span class="chip ok">Valide jusqu'au ${fmtDate(d.expiry)}</span>`;}
+    return `<div class="card" style="border-left:4px solid #2563eb"><div class="row-top"><h4>📄 ${esc(d.type)}</h4><span class="date">${d.expiry?fmtDate(d.expiry):'—'}</span></div>${d.number?`<p class="desc">N° ${esc(d.number)}</p>`:''}${d.notes?`<p class="desc">${esc(d.notes)}</p>`:''}<div style="margin-top:8px">${badge}${dd!=null&&dd>=0?`<span class="chip ok" style="margin-left:6px">Rappel ${rem} j avant</span>`:''}</div><div class="mini-actions"><button class="btn ghost sm" data-editdoc="${d.id}">Modifier</button><button class="btn danger sm" data-deldoc="${d.id}">Supprimer</button></div></div>`;};
+  let html=`<div class="list-add"><button class="btn primary" id="addDoc">+ Ajouter un document</button></div>`;
+  html+=list.length?list.map(card).join(''):`<div class="empty"><div class="big">📄</div>Aucun document. Ajoute passeport, carte d'identité, titre de séjour…<br>Tu seras prévenu avant l'expiration.</div>`;
+  return html;
+}
+function docModal(memberId,id){
+  const d=id?(state.documents||[]).find(x=>x.id===id):{type:'Passeport',number:'',expiry:'',remind:60,notes:''};
+  const typeOpts=DOC_TYPES.map(t=>`<option ${t===(d.type||'')?'selected':''}>${esc(t)}</option>`).join('');
+  const body=`<div class="field"><label>Type de document</label><select id="dType">${typeOpts}</select></div>
+    <div class="field"><label>Numéro (optionnel)</label><input id="dNum" value="${esc(d.number||'')}" placeholder="N° du document"></div>
+    <div class="field"><label>Date d'expiration *</label><input type="date" id="dExp" value="${esc(d.expiry||'')}"></div>
+    <div class="field"><label>Me prévenir … jours avant</label><input type="number" id="dRemind" value="${d.remind||60}" min="1" max="365"></div>
+    <div class="field"><label>Note (optionnel)</label><input id="dNotes" value="${esc(d.notes||'')}" placeholder="Lieu de dépôt, rendez-vous préfecture…"></div>`;
+  const ov=openModal(id?'Modifier le document':'Nouveau document',body,async(ov)=>{
+    const expiry=ov.querySelector('#dExp').value;if(!expiry){toast("Indique la date d'expiration");return false;}
+    const data={memberId,type:ov.querySelector('#dType').value,number:val(ov,'dNum'),expiry,remind:Math.max(1,+ov.querySelector('#dRemind').value||60),notes:val(ov,'dNotes')};
+    state.documents=state.documents||[];
+    if(id)Object.assign(d,data);else state.documents.push({id:uid(),...data});
+    await saveState();render();toast('Document enregistré');
+  });
+  if(id){const c=ov.querySelector('[data-cancel]');c.textContent='Supprimer';c.className='btn danger';c.onclick=()=>{if(confirm('Supprimer ce document ?')){state.documents=state.documents.filter(x=>x.id!==id);saveState();render();toast('Supprimé');ov.remove();}};}
 }
 
 function lineChart(vals,color,unit){
@@ -951,26 +983,39 @@ function renderAgendaList(){
 
 /* ---------------- Tâches partagées ---------------- */
 function memberChip(id){const m=state.members.find(x=>x.id===id);if(!m)return'';return `<span class="task-who">${m.photo?`<img src="${m.photo}">`:'👤'} ${esc(m.name.split(' ')[0])}</span>`;}
+const PRIO_LABEL={urgent:'🔴 Urgent',important:'🟠 Important','plus-tard':'🔵 Plus tard'};
+const PRIO_RANK={urgent:0,important:1,'plus-tard':2};
+let taskFilter=null;
 function renderTasks(){
   const tasks=state.tasks||[];const today=todayStr();
-  const todo=tasks.filter(t=>!t.done).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
-  const done=tasks.filter(t=>t.done).sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||''));
+  const cats=[...new Set(tasks.map(t=>(t.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  if(taskFilter&&!cats.includes(taskFilter))taskFilter=null;
+  const sortFn=(a,b)=>{const ra=a.priority in PRIO_RANK?PRIO_RANK[a.priority]:3,rb=b.priority in PRIO_RANK?PRIO_RANK[b.priority]:3;if(ra!==rb)return ra-rb;return (a.due||'9999').localeCompare(b.due||'9999');};
+  let todo=tasks.filter(t=>!t.done),done=tasks.filter(t=>t.done);
+  if(taskFilter){todo=todo.filter(t=>(t.category||'').trim()===taskFilter);done=done.filter(t=>(t.category||'').trim()===taskFilter);}
+  todo.sort(sortFn);done.sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||''));
+  const prioChip=p=>p&&PRIO_LABEL[p]?`<span class="chip" style="margin-left:4px;background:${p==='urgent'?'#fee2e2':p==='important'?'#ffedd5':'#e0edff'};color:${p==='urgent'?'#b91c1c':p==='important'?'#9a5500':'#2563eb'}">${PRIO_LABEL[p]}</span>`:'';
   const row=t=>{let badge='';if(t.due){const dd=daysBetween(t.due,today);badge=`<span class="chip ${dd<0?'care':'ok'}" style="margin-left:4px">${dd<0?'En retard':dd===0?"Aujourd'hui":dd===1?'Demain':fmtDate(t.due)}</span>`;}
-    return `<div class="task-item ${t.done?'done':''}"><button class="task-check ${t.done?'on':''}" data-toggletask="${t.id}">${t.done?'✓':''}</button><div class="task-body" data-edittask="${t.id}"><div class="task-title">${esc(t.title)}</div><div class="task-meta">${t.assignee?memberChip(t.assignee):'<span class="task-who">👪 Tout le monde</span>'}${badge}</div></div><button class="btn danger sm" data-deltask="${t.id}">✕</button></div>`;};
+    const cat=(t.category||'').trim()?`<span class="task-who">🏷️ ${esc(t.category.trim())}</span>`:'';
+    return `<div class="task-item ${t.done?'done':''}"><button class="task-check ${t.done?'on':''}" data-toggletask="${t.id}">${t.done?'✓':''}</button><div class="task-body" data-edittask="${t.id}"><div class="task-title">${esc(t.title)}</div><div class="task-meta">${t.assignee?memberChip(t.assignee):'<span class="task-who">👪 Tout le monde</span>'}${cat}${prioChip(t.priority)}${badge}</div></div><button class="btn danger sm" data-deltask="${t.id}">✕</button></div>`;};
   let html=`<div class="list-add"><button class="btn primary" id="addTask">+ Ajouter une tâche</button></div>`;
-  html+=`<h2 class="section">À faire</h2>`+(todo.length?todo.map(row).join(''):`<div class="empty"><div class="big">✓</div>Rien à faire pour l'instant 🎉</div>`);
+  if(cats.length)html+=`<div class="cal-filter"><button class="cchip ${!taskFilter?'on':''}" data-taskcat="" style="--cc:#334155">Toutes</button>`+cats.map(c=>`<button class="cchip ${taskFilter===c?'on':''}" data-taskcat="${esc(c)}" style="--cc:#2563eb">🏷️ ${esc(c)}</button>`).join('')+`</div>`;
+  html+=`<h2 class="section">À faire</h2>`+(todo.length?todo.map(row).join(''):`<div class="empty"><div class="big">✓</div>Rien à faire ${taskFilter?'dans cette catégorie':"pour l'instant"} 🎉</div>`);
   if(done.length)html+=`<h2 class="section">Terminées</h2>`+done.map(row).join('');
   return html;
 }
 function taskModal(id){
   const t=id?state.tasks.find(x=>x.id===id):{};
   const memberOpts=`<option value="">— Tout le monde —</option>`+state.members.map(m=>`<option value="${m.id}" ${m.id===t.assignee?'selected':''}>${esc(m.name)}</option>`).join('');
+  const cats=[...new Set((state.tasks||[]).map(x=>(x.category||'').trim()).filter(Boolean))];
+  const prioOpts=[['','— Aucune —'],['urgent','🔴 Urgent'],['important','🟠 Important'],['plus-tard','🔵 Plus tard']].map(([v,l])=>`<option value="${v}" ${v===(t.priority||'')?'selected':''}>${l}</option>`).join('');
   const body=`<div class="field"><label>Tâche *</label><input id="tTitle" value="${esc(t.title)}" placeholder="Ex : Prendre RDV dentiste, acheter le pain..."></div>
+    <div class="row2"><div class="field"><label>Catégorie / projet (optionnel)</label><input id="tCat" list="taskCatList" value="${esc(t.category||'')}" placeholder="Ex : Déménagement, Administratif..."><datalist id="taskCatList">${cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>Priorité (optionnel)</label><select id="tPrio">${prioOpts}</select></div></div>
     <div class="row2"><div class="field"><label>Pour qui</label><select id="tWho">${memberOpts}</select></div><div class="field"><label>Pour quand</label><input type="date" id="tDue" value="${esc(t.due)}"></div></div>
     <div class="field"><label>Notes</label><input id="tNotes" value="${esc(t.notes)}" placeholder="Détails..."></div>`;
   openModal(id?'Modifier la tâche':'Nouvelle tâche',body,async(ov)=>{
     const title=val(ov,'tTitle');if(!title){toast('Indique la tâche');return false;}
-    const data={title,assignee:ov.querySelector('#tWho').value,due:ov.querySelector('#tDue').value,notes:val(ov,'tNotes')};
+    const data={title,category:val(ov,'tCat'),priority:ov.querySelector('#tPrio').value,assignee:ov.querySelector('#tWho').value,due:ov.querySelector('#tDue').value,notes:val(ov,'tNotes')};
     if(id)Object.assign(t,data);else state.tasks.push({id:uid(),done:false,created:new Date().toISOString(),...data});
     await saveState();render();toast('Enregistré');
   });
@@ -996,6 +1041,9 @@ function bind(){
   // vaccins
   const av=q('#addVac');if(av)av.onclick=()=>vaccineModal(view.id);
   qa('[data-editvac]').forEach(b=>b.onclick=()=>vaccineModal(view.id,b.dataset.editvac));
+  const adoc=q('#addDoc');if(adoc)adoc.onclick=()=>docModal(view.id);
+  qa('[data-editdoc]').forEach(b=>b.onclick=()=>docModal(view.id,b.dataset.editdoc));
+  qa('[data-deldoc]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer ce document ?')){state.documents=(state.documents||[]).filter(x=>x.id!==b.dataset.deldoc);saveState();render();}});
   qa('[data-delvac]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer ce vaccin ?')){state.vaccines=state.vaccines.filter(v=>v.id!==b.dataset.delvac);saveState();render();}});
   // croissance
   const am=q('#addMeas');if(am)am.onclick=()=>measurementModal(view.id);
@@ -1021,6 +1069,7 @@ function bind(){
   qa('[data-delmember]').forEach(b=>b.onclick=()=>{const id=b.dataset.delmember;if(confirm('Supprimer ce membre et toutes ses données ?')){state.members=state.members.filter(m=>m.id!==id);state.health=state.health.filter(h=>h.memberId!==id);state.events=state.events.filter(e=>e.memberId!==id);state.vaccines=state.vaccines.filter(v=>v.memberId!==id);state.measurements=state.measurements.filter(x=>x.memberId!==id);state.vision=state.vision.filter(x=>x.memberId!==id);(state.tasks||[]).forEach(t=>{if(t.assignee===id)t.assignee='';});if(state.timetables)delete state.timetables[id];saveState();view={name:'home'};setNav();render();toast('Membre supprimé');}});
   // tâches
   const at=q('#addTask');if(at)at.onclick=()=>taskModal();
+  qa('[data-taskcat]').forEach(el=>el.onclick=()=>{taskFilter=el.dataset.taskcat||null;render();});
   qa('[data-toggletask]').forEach(b=>b.onclick=()=>{const t=state.tasks.find(x=>x.id===b.dataset.toggletask);if(t){t.done=!t.done;t.doneAt=t.done?new Date().toISOString():'';saveState();render();}});
   qa('[data-edittask]').forEach(b=>b.onclick=()=>taskModal(b.dataset.edittask));
   qa('[data-deltask]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette tâche ?')){state.tasks=state.tasks.filter(x=>x.id!==b.dataset.deltask);saveState();render();}});
@@ -1237,7 +1286,7 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v37</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v41</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
@@ -1257,7 +1306,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     <button class="btn primary" id="gOk" style="width:260px">${create?'Créer':'Déverrouiller'}</button>
     ${secondaryLabel?`<button class="btn soft" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v37</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v41</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1279,7 +1328,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v37</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v41</div>`;
   document.body.appendChild(lk);
   const err=lk.querySelector('#qErr');
   let keyh=null;
