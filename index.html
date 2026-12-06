@@ -276,7 +276,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v43</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v44</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
   <button class="icon-btn" id="btnOpen" title="Ouvrir un fichier de données">📂</button>
@@ -451,7 +451,7 @@ async function afterUnlock(){
   await restoreFileHandle();
   document.querySelectorAll('.lock').forEach(l=>l.remove());
   view={name:'home'};setNav();render();maybeNotify();
-  try{gClientId=await idbGetKey('gdriveClientId')||((state.settings||{}).gdriveClientId||null);if(gClientId&&!(await idbGetKey('gdriveClientId')))await idbPutKey('gdriveClientId',gClientId);if(await idbGetKey('gdriveOn')){gConnected=true;gFileId=await idbGetKey('gdriveFileId');gSync(true);}}catch(e){}
+  try{gClientId=await idbGetKey('gdriveClientId')||((state.settings||{}).gdriveClientId||null);if(gClientId&&!(await idbGetKey('gdriveClientId')))await idbPutKey('gdriveClientId',gClientId);if(gClientId){const ok=await gReadyInit();if(ok&&await idbGetKey('gdriveOn')){gConnected=true;gFileId=await idbGetKey('gdriveFileId');gSyncing=true;gSilent=true;gRequestToken(true);}}}catch(e){}
   if(fileHandle){try{const perm=await fileHandle.queryPermission({mode:'readwrite'});if(perm==='granted')await syncNow(true);}catch(e){}}
 }
 let syncing=false;
@@ -484,40 +484,65 @@ async function syncNow(silent){
 /* ---------------- Synchro Google Drive (automatique) ---------------- */
 const GSI_SRC='https://accounts.google.com/gsi/client';
 const GSCOPE='https://www.googleapis.com/auth/drive.file';
-let gClientId=null,gTokenClient=null,gToken=null,gTokenExp=0,gFileId=null,gConnected=false,gSyncing=false,gPushT=null;
+let gClientId=null,gTokenClient=null,gToken=null,gTokenExp=0,gFileId=null,gConnected=false,gSyncing=false,gPushT=null,gReady=false,gSilent=false,gRestoreMode=false;
 function loadGIS(){return new Promise((res,rej)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return res();const s=document.createElement('script');s.src=GSI_SRC;s.async=true;s.onload=()=>res();s.onerror=()=>rej(new Error('gsi'));document.head.appendChild(s);});}
-async function gInit(){if(!gClientId)gClientId=await idbGetKey('gdriveClientId');if(!gClientId)throw new Error('noclient');await loadGIS();if(!gTokenClient)gTokenClient=google.accounts.oauth2.initTokenClient({client_id:gClientId,scope:GSCOPE,callback:()=>{}});}
-function gGetToken(interactive){return new Promise((res,rej)=>{if(gToken&&Date.now()<gTokenExp-60000)return res(gToken);const to=setTimeout(()=>rej(new Error('token-timeout')),interactive?120000:8000);gTokenClient.callback=r=>{clearTimeout(to);if(r.error){rej(new Error(r.error));return;}gToken=r.access_token;gTokenExp=Date.now()+((r.expires_in||3600)*1000);res(gToken);};try{gTokenClient.requestAccessToken({prompt:interactive?'consent':''});}catch(e){clearTimeout(to);rej(e);}});}
-async function gApi(url,opts,interactive){const t=await gGetToken(!!interactive);opts=opts||{};opts.headers=Object.assign({Authorization:'Bearer '+t},opts.headers||{});let r=await fetch(url,opts);if(r.status===401){gToken=null;const t2=await gGetToken(false);opts.headers.Authorization='Bearer '+t2;r=await fetch(url,opts);}return r;}
+async function gReadyInit(){
+  if(gReady)return true;
+  if(!gClientId)gClientId=await idbGetKey('gdriveClientId').catch(()=>null);
+  if(!gClientId)return false;
+  try{await loadGIS();}catch(e){return false;}
+  gTokenClient=google.accounts.oauth2.initTokenClient({client_id:gClientId,scope:GSCOPE,callback:gOnToken,error_callback:()=>{gSyncing=false;if(!gSilent)toast('Connexion Google annulée');}});
+  gReady=true;return true;
+}
+function gTokenValid(){return gToken&&Date.now()<gTokenExp-60000;}
+function gRequestToken(silent){gSilent=silent;try{gTokenClient.requestAccessToken({prompt:silent?'':'consent'});}catch(e){gSyncing=false;if(!silent)toast('⚠️ Google indisponible');}}
+function gOnToken(resp){
+  if(resp&&resp.access_token){gToken=resp.access_token;gTokenExp=Date.now()+((resp.expires_in||3600)*1000);gConnected=true;idbPutKey('gdriveOn',1);if(gRestoreMode)gRestorePull();else gDriveSync(gSilent);}
+  else{gSyncing=false;if(!gSilent)toast('⚠️ Google Drive : connexion refusée');}
+}
+async function gApi(url,opts){opts=opts||{};opts.headers=Object.assign({Authorization:'Bearer '+gToken},opts.headers||{});return fetch(url,opts);}
 async function gFindFile(){const r=await gApi(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent("name='famio.famdb' and trashed=false")}&spaces=drive&fields=files(id,modifiedTime)`);const j=await r.json();return(j.files&&j.files[0])||null;}
 async function gReadFile(id){const r=await gApi(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`);return r.ok?await r.text():null;}
 async function gCreateFile(text){const b='fam'+Math.random().toString(16).slice(2);const meta={name:'famio.famdb',mimeType:'application/octet-stream'};const body=`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/octet-stream\r\n\r\n${text}\r\n--${b}--`;const r=await gApi(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id`,{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});const j=await r.json();return j.id;}
 async function gUpdateFile(id,text){const r=await gApi(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/octet-stream'},body:text});return r.ok;}
-async function gSync(silent,interactive){
-  if(masterPw==null||gSyncing)return;
-  if(!gConnected&&!interactive)return;
-  gSyncing=true;
+async function gDriveSync(silent){
+  if(masterPw==null||!gToken){gSyncing=false;return;}
   try{
     if(!silent)toast('Synchronisation Google Drive…');
-    await gInit();
-    if(interactive)await gGetToken(true);
-    if(!gFileId)gFileId=await idbGetKey('gdriveFileId');
+    if(!gFileId)gFileId=await idbGetKey('gdriveFileId').catch(()=>null);
     if(!gFileId){const f=await gFindFile();if(f){gFileId=f.id;await idbPutKey('gdriveFileId',gFileId);}}
     if(gFileId){const text=await gReadFile(gFileId);if(text){try{const pkg=JSON.parse(text);if(pkg&&pkg.enc){const incoming=await decryptPkg(pkg,masterPw);state=mergeState(state,incoming);}}catch(e){}}}
     state._meta={updated:Date.now()};
     const blob=JSON.stringify(await encryptPkg(state,masterPw));
     if(gFileId){await gUpdateFile(gFileId,blob);}else{gFileId=await gCreateFile(blob);await idbPutKey('gdriveFileId',gFileId);}
-    gConnected=true;await idbPutKey('gdriveOn',1);
     state.settings=state.settings||{};state.settings.lastSync=new Date().toISOString();
     await saveState();render();
     if(!silent)toast('✅ Synchronisé');
-  }catch(e){console.warn('gSync',e);if(!silent){if(/noclient/.test(e.message))toast('Configure Google Drive dans Réglages');else toast('⚠️ Google Drive : reconnecte ton compte');}}
+  }catch(e){console.warn('gDriveSync',e);if(!silent)toast('⚠️ Synchro Google impossible — reconnecte le compte');}
   finally{gSyncing=false;}
 }
-function gPushSoon(){if(!gConnected||gSyncing||masterPw==null)return;clearTimeout(gPushT);gPushT=setTimeout(()=>gSync(true),4000);}
-async function gConnect(){try{await gInit();}catch(e){toast('Entre d\'abord l\'identifiant Google (Réglages)');return;}await gSync(false,true);}
-function gDisconnect(){gConnected=false;gToken=null;gTokenExp=0;idbDelKey('gdriveOn');try{if(gToken)google.accounts.oauth2.revoke(gToken);}catch(e){}toast('Google Drive déconnecté');}
-function doSync(){if(gConnected){gSync(false,true);return;}idbGetKey('gdriveClientId').then(cid=>{if(cid)gConnect();else syncNow(false);}).catch(()=>syncNow(false));}
+async function gRestorePull(){
+  try{
+    let fid=await idbGetKey('gdriveFileId').catch(()=>null);
+    if(!fid){const f=await gFindFile();if(f){fid=f.id;await idbPutKey('gdriveFileId',fid);}}
+    if(!fid){gSyncing=false;gRestoreMode=false;toast('Aucune sauvegarde trouvée dans ce Google Drive');return;}
+    const text=await gReadFile(fid);gSyncing=false;gRestoreMode=false;
+    if(!text){toast('Fichier Drive illisible');return;}
+    const pkg=JSON.parse(text);
+    showGate({title:'Mot de passe',sub:'Entre le mot de passe de ta sauvegarde Google Drive pour la déchiffrer.',create:false,onSubmit:async(pw)=>{try{const data=await decryptPkg(pkg,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;gConnected=true;await idbPutKey('gdriveOn',1);await saveState();document.querySelectorAll('.lock').forEach(l=>l.remove());view={name:'home'};setNav();render();toast('✅ Restauré depuis Google Drive');return null;}catch(e){return 'Mot de passe incorrect';}}});
+  }catch(e){gSyncing=false;gRestoreMode=false;toast('Lecture Google Drive impossible');}
+}
+function gPushSoon(){if(!gConnected||gSyncing||masterPw==null||!gReady)return;clearTimeout(gPushT);gPushT=setTimeout(()=>{if(gSyncing)return;gSyncing=true;if(gTokenValid())gDriveSync(true);else{gSilent=true;gRequestToken(true);}},4000);}
+function gConnect(){ // appelé depuis un clic (Réglages)
+  if(gReady){gSyncing=true;if(gTokenValid())gDriveSync(false);else gRequestToken(false);return;}
+  gReadyInit().then(ok=>{if(!ok){toast('Entre d\'abord l\'identifiant Google');return;}toast('Google Drive prêt — touche à nouveau « Connecter »');});
+}
+function gDisconnect(){gConnected=false;gToken=null;gTokenExp=0;gReady=false;gTokenClient=null;idbDelKey('gdriveOn');toast('Google Drive déconnecté sur cet appareil');}
+function doSync(){ // appelé depuis un clic (bouton Synchroniser)
+  if(gSyncing)return;
+  if(gReady){gSyncing=true;if(gTokenValid())gDriveSync(false);else gRequestToken(false);return;}
+  idbGetKey('gdriveClientId').then(c=>{if(!c){syncNow(false);return;}gClientId=c;gReadyInit().then(ok=>{if(ok)toast('Google Drive prêt — retouche « Synchroniser »');});}).catch(()=>syncNow(false));
+}
 function gdriveSetup(onDone){
   const body=`<div class="hint" style="margin-bottom:10px">Colle ici l'<b>identifiant client Google</b> (Client ID) obtenu en suivant le guide « Activer Google Drive ». Il finit par <code>.apps.googleusercontent.com</code>.</div><div class="field"><label>Google Client ID</label><input id="gid" placeholder="…apps.googleusercontent.com" autocomplete="off"></div>`;
   const ov=openModal('Configurer Google Drive',body,async(ov)=>{const id=val(ov,'gid');if(!id||!/apps\.googleusercontent\.com/.test(id)){toast('Identifiant invalide');return false;}gClientId=id.trim();gTokenClient=null;await idbPutKey('gdriveClientId',gClientId);state.settings=state.settings||{};state.settings.gdriveClientId=gClientId;await saveState();toast('Identifiant enregistré');onDone&&onDone();});
@@ -1331,7 +1356,7 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v43</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v44</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
@@ -1353,7 +1378,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     ${thirdLabel?`<button class="btn soft" id="gThird" style="width:260px">${esc(thirdLabel)}</button>`:''}
     ${secondaryLabel?`<button class="btn ghost" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v43</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v44</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1369,21 +1394,10 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
   const th=lk.querySelector('#gThird');if(th)th.onclick=()=>onThird();
   const cc=lk.querySelector('#gCancel');if(cc)cc.onclick=()=>lk.remove();
 }
-async function restoreFromDrive(){
-  let cid=await idbGetKey('gdriveClientId').catch(()=>null);cid=cid||gClientId;
-  if(!cid){gdriveSetup(()=>restoreFromDrive());return;}
-  gClientId=cid;
-  const prog=document.createElement('div');prog.className='lock';prog.innerHTML=`<div class="logo">☁️</div><h2>Google Drive…</h2><div style="color:var(--muted)">Connexion et récupération…</div>`;document.body.appendChild(prog);
-  try{
-    await gInit();await gGetToken(true);
-    let fid=await idbGetKey('gdriveFileId').catch(()=>null);
-    if(!fid){const f=await gFindFile();if(f){fid=f.id;await idbPutKey('gdriveFileId',fid);}}
-    if(!fid){prog.remove();toast('Aucune sauvegarde trouvée dans ce Google Drive');return;}
-    const text=await gReadFile(fid);prog.remove();
-    if(!text){toast('Fichier Drive illisible');return;}
-    const pkg=JSON.parse(text);
-    showGate({title:'Mot de passe',sub:'Entre le mot de passe de ta sauvegarde Google Drive pour la déchiffrer.',create:false,onSubmit:async(pw)=>{try{const data=await decryptPkg(pkg,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;gConnected=true;await idbPutKey('gdriveOn',1);await saveState();document.querySelectorAll('.lock').forEach(l=>l.remove());view={name:'home'};setNav();render();toast('✅ Restauré depuis Google Drive');return null;}catch(e){return 'Mot de passe incorrect';}}});
-  }catch(e){prog.remove();toast('Connexion Google impossible — réessaie');}
+function restoreFromDrive(){
+  if(gSyncing&&!gReady)return;
+  if(gReady){gRestoreMode=true;gSyncing=true;if(gTokenValid())gRestorePull();else gRequestToken(false);return;}
+  idbGetKey('gdriveClientId').catch(()=>null).then(cid=>{cid=cid||gClientId;if(!cid){gdriveSetup(()=>restoreFromDrive());return;}gClientId=cid;gReadyInit().then(ok=>{if(!ok){toast('Google indisponible');return;}toast('Google Drive prêt — retouche « Restaurer depuis Google Drive »');});});
 }
 function showQuickGate(stored,hasPin,hasBio,pwFallback){
   const lk=document.createElement('div');lk.className='lock';
@@ -1392,7 +1406,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v43</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v44</div>`;
   document.body.appendChild(lk);
   const err=lk.querySelector('#qErr');
   let keyh=null;
@@ -1451,6 +1465,7 @@ document.getElementById('btnOpen').onclick=()=>openFromFile();
 (async()=>{
   if(!(window.crypto&&crypto.subtle)){document.getElementById('app').innerHTML='<div class="empty"><div class="big">⚠️</div>Ce navigateur ne permet pas le chiffrement en local. Ouvre le fichier dans Safari ou un Chrome récent.</div>';return;}
   requestPersistence();
+  try{gClientId=await idbGetKey('gdriveClientId').catch(()=>null);if(gClientId)gReadyInit();}catch(e){}
   const stored=await idbGet();
   if(!stored){
     showGate({title:'Protège tes données',sub:'Nouveau ? Choisis un mot de passe pour démarrer. Tu utilises déjà Famio sur un autre appareil ? Touche « Restaurer depuis Google Drive ».',create:true,thirdLabel:'☁️ Restaurer depuis Google Drive',onThird:restoreFromDrive,secondaryLabel:'📂 Ouvrir un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{masterPw=pw;state=JSON.parse(JSON.stringify(EMPTY));await saveState();render();return null;}});
