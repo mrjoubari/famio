@@ -234,6 +234,8 @@
   .lock input{font-size:28px;letter-spacing:10px;text-align:center;width:200px;padding:12px;border:2px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text)}
   .lock input:focus{outline:none;border-color:var(--accent)}
   .lock .err{color:var(--red);font-weight:600;height:20px}
+  .lock .qlink{background:none;border:none;color:var(--accent);font-weight:700;font-size:15px;cursor:pointer;padding:8px}
+  .lock .bigbtn{width:260px;font-size:17px;padding:15px;display:flex;align-items:center;justify-content:center;gap:9px}
 
   @media print{
     .topbar,.nav,main,.toast{display:none!important}
@@ -245,8 +247,9 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v27</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v29</small></span></div>
   <div class="spacer"></div>
+  <button class="icon-btn" id="btnSync" title="Synchroniser">🔄</button>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
   <button class="icon-btn" id="btnOpen" title="Ouvrir un fichier de données">📂</button>
   <button class="icon-btn" id="btnSaveFile" title="Enregistrer dans un fichier">💾</button>
@@ -269,12 +272,17 @@ const EMPTY={members:[],health:[],events:[],vaccines:[],measurements:[],vision:[
 let state=JSON.parse(JSON.stringify(EMPTY));
 
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
-function idbGet(){return openDB().then(db=>new Promise((res,rej)=>{const t=db.transaction(STORE,'readonly').objectStore(STORE).get(KEY);t.onsuccess=()=>res(t.result);t.onerror=()=>rej(t.error);}));}
-function idbPut(v){return openDB().then(db=>new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite').objectStore(STORE).put(v,KEY);t.onsuccess=()=>res();t.onerror=()=>rej(t.error);}));}
+function idbGet(){return idbGetKey(KEY);}
+function idbPut(v){return idbPutKey(KEY,v);}
+function idbGetKey(k){return openDB().then(db=>new Promise((res,rej)=>{const t=db.transaction(STORE,'readonly').objectStore(STORE).get(k);t.onsuccess=()=>res(t.result);t.onerror=()=>rej(t.error);}));}
+function idbPutKey(k,v){return openDB().then(db=>new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite').objectStore(STORE).put(v,k);t.onsuccess=()=>res();t.onerror=()=>rej(t.error);}));}
+function idbDelKey(k){return openDB().then(db=>new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite').objectStore(STORE).delete(k);t.onsuccess=()=>res();t.onerror=()=>rej(t.error);}));}
+const KEY_PIN='pinWrap', KEY_BIO='bioWrap';
 let masterPw=null, fileHandle=null;
 const hasSaveFSA=('showSaveFilePicker'in window), hasOpenFSA=('showOpenFilePicker'in window);
 async function saveState(){
   if(masterPw==null)return;
+  state._meta={updated:Date.now()};
   try{
     const pkg=await encryptPkg(state,masterPw);
     await idbPut(pkg);
@@ -340,6 +348,19 @@ async function deriveKey(pw,salt){const base=await crypto.subtle.importKey('raw'
 async function encryptPkg(obj,pw){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));const key=await deriveKey(pw,salt);const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(obj)));return{app:'famille',enc:true,v:1,salt:b64(salt),iv:b64(iv),data:b64(ct)};}
 async function decryptPkg(pkg,pw){const key=await deriveKey(pw,unb64(pkg.salt));const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(pkg.iv)},key,unb64(pkg.data));return JSON.parse(new TextDecoder().decode(pt));}
 
+/* ---------------- Déverrouillage rapide (PIN + Face ID) ---------------- */
+async function wrapSecret(key,txt){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(txt));return{iv:b64(iv),data:b64(ct)};}
+async function unwrapSecret(key,blob){const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(blob.iv)},key,unb64(blob.data));return new TextDecoder().decode(pt);}
+async function pinKey(pin,salt,use){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),{name:'PBKDF2'},false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,use);}
+async function pinEnable(pin){const salt=crypto.getRandomValues(new Uint8Array(16));const key=await pinKey(pin,salt,['encrypt']);const w=await wrapSecret(key,masterPw);await idbPutKey(KEY_PIN,{salt:b64(salt),iv:w.iv,data:w.data,len:pin.length,fails:0});}
+async function pinUnlock(pin){const rec=await idbGetKey(KEY_PIN);if(!rec)throw new Error('no-pin');if(rec.fails>=5)throw new Error('locked');const key=await pinKey(pin,unb64(rec.salt),['decrypt']);try{const pw=await unwrapSecret(key,rec);rec.fails=0;await idbPutKey(KEY_PIN,rec);return pw;}catch(e){rec.fails=(rec.fails||0)+1;await idbPutKey(KEY_PIN,rec);throw new Error(rec.fails>=5?'locked':'bad');}}
+const PRF_SALT=new TextEncoder().encode('famio-prf-unlock-v1');
+async function bioSupported(){try{return !!(window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());}catch(e){return false;}}
+async function bioGetSecret(credId){const a=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rpId:location.hostname,allowCredentials:[{type:'public-key',id:credId}],userVerification:'required',extensions:{prf:{eval:{first:PRF_SALT}}}}});const r=a.getClientExtensionResults();if(!r.prf||!r.prf.results||!r.prf.results.first)throw new Error('prf');return new Uint8Array(r.prf.results.first);}
+async function bioEnable(){if(!await bioSupported())throw new Error('nosupport');const cred=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Famio',id:location.hostname},user:{id:crypto.getRandomValues(new Uint8Array(16)),name:'famio',displayName:'Famio'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'required'},extensions:{prf:{}}}});const credId=new Uint8Array(cred.rawId);const secret=await bioGetSecret(credId);const key=await crypto.subtle.importKey('raw',secret,{name:'AES-GCM'},false,['encrypt']);const w=await wrapSecret(key,masterPw);await idbPutKey(KEY_BIO,{credId:b64(credId),iv:w.iv,data:w.data});}
+async function bioUnlock(){const rec=await idbGetKey(KEY_BIO);if(!rec)throw new Error('no-bio');const secret=await bioGetSecret(unb64(rec.credId));const key=await crypto.subtle.importKey('raw',secret,{name:'AES-GCM'},false,['decrypt']);return unwrapSecret(key,rec);}
+async function quickClear(){try{await idbDelKey(KEY_PIN);}catch(e){}try{await idbDelKey(KEY_BIO);}catch(e){}}
+
 /* ---------------- Fichier sur disque ---------------- */
 async function requestPersistence(){try{if(navigator.storage&&navigator.storage.persist){await navigator.storage.persist();}}catch(e){}}
 async function markBackup(){try{state.settings=state.settings||{};state.settings.lastBackup=new Date().toISOString();await idbPut(await encryptPkg(state,masterPw));}catch(e){}}
@@ -349,7 +370,7 @@ async function saveToFile(){
   if(hasSaveFSA){
     try{
       if(!fileHandle)fileHandle=await window.showSaveFilePicker({suggestedName:'famio.famdb',types:[{description:'Données Famio (chiffré)',accept:{'application/octet-stream':['.famdb']}}]});
-      const w=await fileHandle.createWritable();await w.write(text);await w.close();await markBackup();toast('✅ Fichier enregistré');return;
+      const w=await fileHandle.createWritable();await w.write(text);await w.close();try{await idbPutKey('fileHandle',fileHandle);}catch(e){}await markBackup();toast('✅ Fichier enregistré');return;
     }catch(e){if(e.name==='AbortError')return;console.warn(e);}
   }
   const blob=new Blob([text],{type:'application/octet-stream'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='famio.famdb';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -366,9 +387,63 @@ async function openFromFile(){
   let pkg;try{pkg=JSON.parse(text);}catch(e){toast('⚠️ Fichier illisible');return;}
   if(!pkg||!pkg.enc){toast('⚠️ Fichier non reconnu');return;}
   showGate({title:'Ouvrir le fichier',sub:'Entre le mot de passe de ce fichier',create:false,allowCancel:true,onSubmit:async(pw)=>{
-    try{const data=await decryptPkg(pkg,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;await saveState();document.querySelectorAll('.lock').forEach(l=>l.remove());view={name:'home'};setNav();render();maybeNotify();toast('Fichier chargé');return null;}
+    try{const data=await decryptPkg(pkg,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;await saveState();await quickClear();document.querySelectorAll('.lock').forEach(l=>l.remove());view={name:'home'};setNav();render();maybeNotify();toast('Fichier chargé');return null;}
     catch(e){return 'Mot de passe incorrect';}
   }});
+}
+
+/* ---------------- Synchronisation (fichier chiffré) ---------------- */
+const SYNC_COLL=['members','health','events','vaccines','measurements','vision','tasks','courses','loyalty'];
+function mergeState(local,incoming){
+  const out=JSON.parse(JSON.stringify(local));
+  SYNC_COLL.forEach(k=>{
+    const L=Array.isArray(local[k])?local[k]:[],I=Array.isArray(incoming[k])?incoming[k]:[];
+    const map=new Map();
+    L.forEach(r=>{if(r&&r.id!=null)map.set(r.id,r);});
+    I.forEach(r=>{if(!r||r.id==null)return;const ex=map.get(r.id);if(!ex)map.set(r.id,r);else if((r._m||0)>(ex._m||0))map.set(r.id,r);});
+    out[k]=[...map.values()];
+  });
+  const lu=(local._meta&&local._meta.updated)||0,iu=(incoming._meta&&incoming._meta.updated)||0;
+  if(iu>lu){out.settings=incoming.settings||out.settings;out.timetables=incoming.timetables||out.timetables;}
+  out._meta={updated:Math.max(lu,iu)};
+  return out;
+}
+function fmtWhen(iso){try{const d=new Date(iso),n=new Date();const hhmm=d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});return d.toDateString()===n.toDateString()?('aujourd\'hui '+hhmm):(d.getDate()+' '+MONTHS[d.getMonth()]+' '+hhmm);}catch(e){return'';}}
+async function restoreFileHandle(){
+  if(!hasOpenFSA||fileHandle)return;
+  try{const h=await idbGetKey('fileHandle');if(h&&h.queryPermission)fileHandle=h;}catch(e){}
+}
+async function afterUnlock(){
+  await restoreFileHandle();
+  document.querySelectorAll('.lock').forEach(l=>l.remove());
+  view={name:'home'};setNav();render();maybeNotify();
+  if(fileHandle){try{const perm=await fileHandle.queryPermission({mode:'readwrite'});if(perm==='granted')await syncNow(true);}catch(e){}}
+}
+let syncing=false;
+async function syncNow(silent){
+  if(masterPw==null||syncing)return;
+  syncing=true;
+  try{
+    if(!silent)toast('Synchronisation…');
+    try{await idbPutKey('stateBak',await encryptPkg(state,masterPw));}catch(e){}
+    let text=null;
+    if(fileHandle){
+      try{let perm=await fileHandle.queryPermission({mode:'readwrite'});if(perm!=='granted'&&!silent)perm=await fileHandle.requestPermission({mode:'readwrite'});if(perm==='granted')text=await (await fileHandle.getFile()).text();else if(!silent){fileHandle=null;}}catch(e){console.warn(e);}
+    }
+    if(text==null&&!silent&&hasOpenFSA&&!fileHandle){
+      try{const [h]=await window.showOpenFilePicker({types:[{description:'Données Famio',accept:{'application/octet-stream':['.famdb','.json']}}]});fileHandle=h;try{await idbPutKey('fileHandle',h);}catch(e){}text=await (await h.getFile()).text();}catch(e){if(e.name==='AbortError'){syncing=false;return;}}
+    }
+    if(text==null&&!silent&&!hasOpenFSA){
+      text=await new Promise(res=>pickFile('.famdb,.json,application/octet-stream,application/json',f=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>res(null);r.readAsText(f);}));
+    }
+    if(text){try{const pkg=JSON.parse(text);if(pkg&&pkg.enc){const incoming=await decryptPkg(pkg,masterPw);state=mergeState(state,incoming);}}catch(e){if(!silent)toast('⚠️ Fichier de sync illisible (mot de passe différent ?)');}}
+    await saveState();
+    if(!fileHandle&&!silent)await saveToFile();
+    state.settings=state.settings||{};state.settings.lastSync=new Date().toISOString();
+    await saveState();render();
+    if(!silent)toast('✅ Synchronisé');
+  }catch(e){console.warn('sync',e);if(!silent)toast('⚠️ Synchro impossible');}
+  finally{syncing=false;}
 }
 
 /* ---------------- Navigation ---------------- */
@@ -409,6 +484,8 @@ function renderHome(){
   const lb=state.settings&&state.settings.lastBackup;const bdays=lb?Math.floor((Date.now()-new Date(lb).getTime())/86400000):null;
   let backupNote='';
   if(!lb||bdays>21){backupNote=`<div class="reminders" style="background:var(--accent-weak);border-color:var(--accent);margin-bottom:14px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>💾</span><span style="flex:1;color:var(--text)">${lb?`Dernière sauvegarde il y a ${bdays} jours.`:'Fais une première sauvegarde de sécurité.'} Garde une copie dans iCloud.</span><button class="btn primary sm" id="homeBackup">Sauvegarder</button></div></div>`;}
+  const ls=state.settings&&state.settings.lastSync;
+  const syncCard=`<button class="btn primary" id="homeSync" style="width:100%;padding:14px;font-size:16px;margin-bottom:14px;display:flex;align-items:center;justify-content:center;gap:8px">🔄 Synchroniser${ls?`<span style="opacity:.75;font-weight:600;font-size:13px">· ${esc(fmtWhen(ls))}</span>`:''}</button>`;
   const up=upcomingItems();
   const upHtml=up.length?`<div class="card">${up.slice(0,8).map(u=>`<div style="display:flex;gap:10px;padding:8px 0;align-items:flex-start;border-bottom:1px solid var(--border);${u.urgent?'font-weight:700':''}"><span>${u.icon}</span><span style="flex:1">${esc(u.text)}</span><span style="color:var(--muted);font-size:13px;white-space:nowrap">${esc(u.lbl)}</span></div>`).join('')}</div>`:`<div class="empty" style="padding:24px"><div class="big">🗓️</div>Rien de prévu dans les 7 prochains jours</div>`;
   let schoolHtml='';const td=todaySchoolDay();
@@ -418,7 +495,7 @@ function renderHome(){
   if(todo.length){
     tasksHtml=`<h2 class="section">✓ Tâches à faire</h2>`+todo.slice(0,5).map(t=>{const badge=t.due?`<span class="chip ${daysBetween(t.due,today)<0?'care':'ok'}" style="margin-left:4px">${daysBetween(t.due,today)<0?'En retard':daysBetween(t.due,today)===0?'Auj.':daysBetween(t.due,today)===1?'Demain':fmtDate(t.due)}</span>`:'';return `<div class="task-item"><button class="task-check" data-toggletask="${t.id}"></button><div class="task-body" data-go="tasks"><div class="task-title">${esc(t.title)}</div><div class="task-meta">${t.assignee?memberChip(t.assignee):'<span class="task-who">👪 Tout le monde</span>'}${badge}</div></div></div>`;}).join('')+(todo.length>5?`<button class="btn ghost sm" data-go="tasks" style="margin-top:2px">Voir les ${todo.length} tâches →</button>`:'');
   }
-  return `${greet}${backupNote}<h2 class="section">À venir (7 jours)</h2>${upHtml}${schoolHtml}${tasksHtml}`;
+  return `${greet}${syncCard}${backupNote}<h2 class="section">À venir (7 jours)</h2>${upHtml}${schoolHtml}${tasksHtml}`;
 }
 function renderMembers(){
   const addTile=`<button class="add-tile" id="addMember"><span class="plus">+</span>Ajouter un membre</button>`;
@@ -814,6 +891,7 @@ function bind(){
   qa('[data-member]').forEach(el=>el.onclick=()=>{view={name:'member',id:el.dataset.member,tab:'sante'};setNav();render();});
   qa('[data-go]').forEach(el=>el.onclick=()=>{const g=el.dataset.go;if(g==='calendar'){const n=new Date();view={name:'calendar',y:n.getFullYear(),m:n.getMonth(),mode:'mois'};}else view={name:g};setNav();render();});
   const hb=q('#homeBackup');if(hb)hb.onclick=()=>saveToFile();
+  const hs=q('#homeSync');if(hs)hs.onclick=()=>syncNow(false);
   const add=q('#addMember');if(add)add.onclick=()=>memberModal();
   const back=q('#back');if(back)back.onclick=()=>{view={name:'members'};setNav();render();};
   qa('.tabs button').forEach(b=>b.onclick=()=>{view.tab=b.dataset.tab;render();});
@@ -1062,16 +1140,18 @@ function settingsModal(){
   const body=`
     <div class="setrow"><div><div class="st">💾 Fichier de données (chiffré)</div><div class="sd">${fileInfo}</div></div><div style="white-space:nowrap"><button class="btn primary sm" id="sSave">Enregistrer</button> <button class="btn ghost sm" id="sOpen">Ouvrir</button></div></div>
     <div class="setrow"><div><div class="st">🔑 Mot de passe</div><div class="sd">Change le mot de passe de chiffrement</div></div><div><button class="btn ghost sm" id="sPw">Changer</button></div></div>
+    <div class="setrow"><div><div class="st">⚡ Connexion rapide</div><div class="sd">Ouvre Famio avec Face ID / Touch ID ou un code PIN, sans retaper le mot de passe. Le mot de passe reste le secours.</div></div><div style="white-space:nowrap" id="quickBtns"></div></div>
     <div class="setrow"><div><div class="st">🔔 Notifications</div><div class="sd">Rappels quand l'appli est ouverte</div></div><div><button class="btn ${notifOn?'ghost':'primary'} sm" id="toggleNotif">${notifOn?'Activées ✓':'Activer'}</button></div></div>
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v27</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v29</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
-  ov.querySelector('#sPw').onclick=()=>showGate({title:'Nouveau mot de passe',sub:'Choisis un nouveau mot de passe. Note-le bien.',create:true,allowCancel:true,onSubmit:async(pw)=>{masterPw=pw;await saveState();toast('Mot de passe changé');return null;}});
-  ov.querySelector('#resetAll').onclick=async()=>{if(confirm('Effacer TOUTES les données (membres, santé, école, tâches…) ? Action irréversible.')&&confirm('Dernière confirmation : tout effacer ?')){const keep=state.settings;state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),{settings:keep});await saveState();ov.remove();view={name:'home'};setNav();render();toast('Toutes les données ont été effacées');}};
+  ov.querySelector('#sPw').onclick=()=>showGate({title:'Nouveau mot de passe',sub:'Choisis un nouveau mot de passe. Note-le bien.',create:true,allowCancel:true,onSubmit:async(pw)=>{masterPw=pw;await saveState();await quickClear();toast('Mot de passe changé. Reconfigure la connexion rapide si besoin.');return null;}});
+  (async()=>{const box=ov.querySelector('#quickBtns');if(!box)return;const paint=async()=>{const pin=await idbGetKey(KEY_PIN).catch(()=>null);const bio=await idbGetKey(KEY_BIO).catch(()=>null);const bsup=await bioSupported();let h='';if(bio)h+='<button class="btn ghost sm" id="qBioOff">Face ID ✓</button> ';else if(bsup)h+='<button class="btn primary sm" id="qBioOn">Activer Face ID</button> ';if(pin)h+='<button class="btn ghost sm" id="qPinOff">Code ✓</button>';else h+='<button class="btn primary sm" id="qPinOn">Code PIN</button>';box.innerHTML=h;const on=box.querySelector('#qBioOn');if(on)on.onclick=async()=>{on.disabled=true;on.textContent='…';try{await bioEnable();toast('Face ID activé ✅');}catch(e){toast('Face ID non disponible sur cet appareil');}paint();};const off=box.querySelector('#qBioOff');if(off)off.onclick=async()=>{if(confirm('Désactiver le déverrouillage Face ID / Touch ID ?')){await idbDelKey(KEY_BIO);toast('Désactivé');paint();}};const pon=box.querySelector('#qPinOn');if(pon)pon.onclick=()=>showGate({title:'Nouveau code PIN',sub:'Choisis un code à 4 chiffres (ou plus) pour ouvrir Famio rapidement.',create:true,allowCancel:true,onSubmit:async(pin)=>{if(!/^[0-9]{4,}$/.test(pin))return 'Chiffres uniquement (4 minimum)';await pinEnable(pin);toast('Code PIN activé ✅');paint();return null;}});const poff=box.querySelector('#qPinOff');if(poff)poff.onclick=async()=>{if(confirm('Supprimer le code PIN ?')){await idbDelKey(KEY_PIN);toast('Code PIN supprimé');paint();}};};paint();})();
+  ov.querySelector('#resetAll').onclick=async()=>{if(confirm('Effacer TOUTES les données (membres, santé, école, tâches…) ? Action irréversible.')&&confirm('Dernière confirmation : tout effacer ?')){const keep=state.settings;state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),{settings:keep});await saveState();await quickClear();ov.remove();view={name:'home'};setNav();render();toast('Toutes les données ont été effacées');}};
   const tn=ov.querySelector('#toggleNotif');tn.onclick=async()=>{if(notifOn){s.notif=false;await saveState();ov.remove();settingsModal();return;}if(!('Notification'in window)){toast('Notifications non supportées ici');return;}const p=await Notification.requestPermission();if(p==='granted'){s.notif=true;await saveState();ov.remove();settingsModal();toast('Notifications activées');}else toast('Permission refusée');};
 }
 
@@ -1085,7 +1165,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     <button class="btn primary" id="gOk" style="width:260px">${create?'Créer':'Déverrouiller'}</button>
     ${secondaryLabel?`<button class="btn soft" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v27</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v29</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1100,8 +1180,35 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
   const sc=lk.querySelector('#gSecond');if(sc)sc.onclick=()=>onSecondary();
   const cc=lk.querySelector('#gCancel');if(cc)cc.onclick=()=>lk.remove();
 }
+function showQuickGate(stored,hasPin,hasBio,pwFallback){
+  const lk=document.createElement('div');lk.className='lock';
+  lk.innerHTML=`<div class="logo">🔒</div><h2>Famio</h2>
+    ${hasBio?`<button class="btn primary bigbtn" id="qBio">👤 Déverrouiller</button>`:''}
+    ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><input id="qPin" type="password" inputmode="numeric" pattern="[0-9]*" placeholder="••••" autocomplete="off">`:''}
+    <div class="err" id="qErr"></div>
+    <button class="qlink" id="qPw">Utiliser le mot de passe</button>
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v29</div>`;
+  document.body.appendChild(lk);
+  const err=lk.querySelector('#qErr');
+  const finish=async(pw)=>{const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;lk.remove();await afterUnlock();};
+  const toPassword=()=>{lk.remove();pwFallback();};
+  lk.querySelector('#qPw').onclick=toPassword;
+  if(hasPin){
+    const pin=lk.querySelector('#qPin');pin.focus();
+    const tryPin=async()=>{const v=pin.value;if(v.length<4)return;err.textContent='…';try{const pw=await pinUnlock(v);await finish(pw);}catch(e){pin.value='';if(e.message==='locked'){err.textContent='Trop d\'essais. Utilise le mot de passe.';await idbDelKey(KEY_PIN);}else err.textContent='Code incorrect';}};
+    pin.oninput=()=>{err.textContent='';const rec=pinLen;if(pin.value.length>=(rec||4))tryPin();};
+    pin.onkeydown=e=>{if(e.key==='Enter')tryPin();};
+  }
+  if(hasBio){
+    const run=async()=>{err.textContent='';try{const pw=await bioUnlock();await finish(pw);}catch(e){if(e&&e.name==='NotAllowedError')err.textContent='Déverrouillage annulé';else err.textContent='Face ID indisponible — utilise le code ou le mot de passe';}};
+    lk.querySelector('#qBio').onclick=run;
+    setTimeout(run,400);
+  }
+}
+let pinLen=4;
 
 /* ---------------- Barre d'outils ---------------- */
+document.getElementById('btnSync').onclick=()=>syncNow(false);
 document.getElementById('btnSettings').onclick=()=>settingsModal();
 document.getElementById('btnSaveFile').onclick=()=>saveToFile();
 document.getElementById('btnOpen').onclick=()=>openFromFile();
@@ -1114,7 +1221,13 @@ document.getElementById('btnOpen').onclick=()=>openFromFile();
   if(!stored){
     showGate({title:'Protège tes données',sub:'Nouveau sur cet appareil ? Choisis un mot de passe pour démarrer. Tu as déjà un fichier (iCloud/OneDrive) ? Touche « J\'ai déjà un fichier ».',create:true,secondaryLabel:'📂 J\'ai déjà un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{masterPw=pw;state=JSON.parse(JSON.stringify(EMPTY));await saveState();render();return null;}});
   }else if(stored.enc){
-    showGate({title:'Famio',sub:'Entre ton mot de passe',create:false,secondaryLabel:'📂 Ouvrir un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{try{const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;render();maybeNotify();return null;}catch(e){return 'Mot de passe incorrect';}}});
+    const pwGate=()=>showGate({title:'Famio',sub:'Entre ton mot de passe',create:false,secondaryLabel:'📂 Ouvrir un fichier',onSecondary:openFromFile,onSubmit:async(pw)=>{try{const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;await afterUnlock();return null;}catch(e){return 'Mot de passe incorrect';}}});
+    const pinRec=await idbGetKey(KEY_PIN).catch(()=>null);
+    const bioRec=await idbGetKey(KEY_BIO).catch(()=>null);
+    const hasPin=!!(pinRec&&pinRec.fails<5), hasBio=!!bioRec;
+    if(hasPin)pinLen=pinRec.len||4;
+    if(hasPin||hasBio)showQuickGate(stored,hasPin,hasBio,pwGate);
+    else pwGate();
   }else{
     /* migration des données v3 (non chiffrées) */
     showGate({title:'Sécurise tes données',sub:'Tu as déjà des données. Choisis un mot de passe pour les chiffrer dès maintenant. Note-le bien.',create:true,onSubmit:async(pw)=>{masterPw=pw;state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),stored);await saveState();render();return null;}});
