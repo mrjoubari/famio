@@ -276,7 +276,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v49</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v53</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
   <button class="icon-btn" id="btnOpen" title="Ouvrir un fichier de données">📂</button>
@@ -296,7 +296,8 @@
 <script>
 /* ---------------- Stockage local (IndexedDB) ---------------- */
 const DB_NAME='familleDB', STORE='app', KEY='state';
-const EMPTY={members:[],health:[],events:[],vaccines:[],measurements:[],vision:[],tasks:[],courses:[],loyalty:[],documents:[],timetables:{},settings:{}};
+const EMPTY={members:[],health:[],events:[],vaccines:[],measurements:[],vision:[],tasks:[],courses:[],loyalty:[],documents:[],deleted:{},timetables:{},settings:{}};
+function markDeleted(ids){const t=Date.now();state.deleted=state.deleted||{};(Array.isArray(ids)?ids:[ids]).forEach(id=>{if(id!=null&&id!=='')state.deleted[id]=t;});}
 const DOC_TYPES=["Carte d'identité",'Passeport','Titre de séjour','Visa','Permis de conduire','Carte Vitale','Assurance','Acte de naissance','Autre'];
 let state=JSON.parse(JSON.stringify(EMPTY));
 
@@ -428,16 +429,23 @@ async function openFromFile(){
 }
 
 /* ---------------- Synchronisation (fichier chiffré) ---------------- */
-const SYNC_COLL=['members','health','events','vaccines','measurements','vision','tasks','courses','loyalty'];
+const SYNC_COLL=['members','health','events','vaccines','measurements','vision','tasks','courses','loyalty','documents'];
 function mergeState(local,incoming){
   const out=JSON.parse(JSON.stringify(local));
+  // fusion des suppressions (tombstones) : on garde l'horodatage le plus récent par id
+  const del=Object.assign({},incoming.deleted||{});
+  Object.entries(local.deleted||{}).forEach(([id,t])=>{if(!del[id]||t>del[id])del[id]=t;});
   SYNC_COLL.forEach(k=>{
     const L=Array.isArray(local[k])?local[k]:[],I=Array.isArray(incoming[k])?incoming[k]:[];
     const map=new Map();
     L.forEach(r=>{if(r&&r.id!=null)map.set(r.id,r);});
     I.forEach(r=>{if(!r||r.id==null)return;const ex=map.get(r.id);if(!ex)map.set(r.id,r);else if((r._m||0)>(ex._m||0))map.set(r.id,r);});
-    out[k]=[...map.values()];
+    // une suppression l'emporte, sauf si l'enregistrement a été recréé/modifié APRÈS la suppression
+    out[k]=[...map.values()].filter(r=>{const dt=del[r.id];return dt==null||(r._m||0)>dt;});
   });
+  // purge des tombstones trop anciens (>180 j) pour éviter l'accumulation
+  const cutoff=Date.now()-180*86400000;Object.keys(del).forEach(id=>{if(del[id]<cutoff)delete del[id];});
+  out.deleted=del;
   const lu=(local._meta&&local._meta.updated)||0,iu=(incoming._meta&&incoming._meta.updated)||0;
   if(iu>lu){out.settings=incoming.settings||out.settings;out.timetables=incoming.timetables||out.timetables;}
   out._meta={updated:Math.max(lu,iu)};
@@ -631,13 +639,13 @@ function loyaltyForm(id){
   const ov=openModal(id?'Modifier la carte':'Nouvelle carte de fidélité',body,async(ov)=>{
     const store=val(ov,'lStore');if(!store){toast('Indique le magasin');return false;}
     const number=val(ov,'lNum');if(!image&&!number){toast('Ajoute une photo ou un numéro');return false;}
-    const data={store,number,image};
+    const data={store,number,image};data._m=Date.now();
     if(id)Object.assign(c,data);else{state.loyalty=state.loyalty||[];state.loyalty.push({id:uid(),created:new Date().toISOString(),...data});}
     await saveState();render();toast('Carte enregistrée');
   });
   ov.querySelector('#lPick').onclick=()=>pickFile('image/*',async f=>{try{image=await resizeImage(f,1600,0.9);ov.querySelector('#lPrev').innerHTML=`<img src="${image}" style="max-width:100%;border-radius:10px;border:1px solid var(--border)">`;}catch(e){toast('Image illisible');}});
   const rm=ov.querySelector('#lRm');if(rm)rm.onclick=()=>{image='';ov.querySelector('#lPrev').innerHTML='<div class="hint">Photo retirée.</div>';};
-  if(id){const d=ov.querySelector('[data-cancel]');d.textContent='Supprimer';d.className='btn danger';d.onclick=()=>{if(confirm('Supprimer cette carte ?')){state.loyalty=state.loyalty.filter(x=>x.id!==id);saveState();render();toast('Supprimée');ov.remove();}};}
+  if(id){const d=ov.querySelector('[data-cancel]');d.textContent='Supprimer';d.className='btn danger';d.onclick=()=>{if(confirm('Supprimer cette carte ?')){markDeleted(id);state.loyalty=state.loyalty.filter(x=>x.id!==id);saveState();render();toast('Supprimée');ov.remove();}};}
 }
 function loyaltyScan(id){
   const c=(state.loyalty||[]).find(x=>x.id===id);if(!c)return;
@@ -749,12 +757,12 @@ function docModal(memberId,id){
     <div class="field"><label>Note (optionnel)</label><input id="dNotes" value="${esc(d.notes||'')}" placeholder="Lieu de dépôt, rendez-vous préfecture…"></div>`;
   const ov=openModal(id?'Modifier le document':'Nouveau document',body,async(ov)=>{
     const expiry=ov.querySelector('#dExp').value;if(!expiry){toast("Indique la date d'expiration");return false;}
-    const data={memberId,type:ov.querySelector('#dType').value,number:val(ov,'dNum'),expiry,remind:Math.max(1,+ov.querySelector('#dRemind').value||60),notes:val(ov,'dNotes')};
+    const data={memberId,type:ov.querySelector('#dType').value,number:val(ov,'dNum'),expiry,remind:Math.max(1,+ov.querySelector('#dRemind').value||60),notes:val(ov,'dNotes')};data._m=Date.now();
     state.documents=state.documents||[];
     if(id)Object.assign(d,data);else state.documents.push({id:uid(),...data});
     await saveState();render();toast('Document enregistré');
   });
-  if(id){const c=ov.querySelector('[data-cancel]');c.textContent='Supprimer';c.className='btn danger';c.onclick=()=>{if(confirm('Supprimer ce document ?')){state.documents=state.documents.filter(x=>x.id!==id);saveState();render();toast('Supprimé');ov.remove();}};}
+  if(id){const c=ov.querySelector('[data-cancel]');c.textContent='Supprimer';c.className='btn danger';c.onclick=()=>{if(confirm('Supprimer ce document ?')){markDeleted(id);state.documents=state.documents.filter(x=>x.id!==id);saveState();render();toast('Supprimé');ov.remove();}};}
 }
 
 function lineChart(vals,color,unit){
@@ -832,7 +840,7 @@ function visionModal(memberId,id,preset,photo){
     <div class="field"><label>Notes</label><input id="vNotes" value="${esc(v.notes)}" placeholder="Opticien, remarques..."></div>`;
   const ov=openModal(id?'Modifier la mesure':'Mesure de vue',body,async(ov)=>{
     const mk=p=>({sph:val(ov,p+'Sph').replace(',','.'),cyl:val(ov,p+'Cyl').replace(',','.'),axis:val(ov,p+'Axis'),add:val(ov,p+'Add')});
-    const data={type:ov.querySelector('#vType').value,date:ov.querySelector('#vDate').value||todayStr(),od:mk('od'),og:mk('og'),notes:val(ov,'vNotes'),rx};
+    const data={type:ov.querySelector('#vType').value,date:ov.querySelector('#vDate').value||todayStr(),od:mk('od'),og:mk('og'),notes:val(ov,'vNotes'),rx};data._m=Date.now();
     if(id)Object.assign(v,data);else state.vision.push({id:uid(),memberId,...data});
     await saveState();render();toast('Mesure enregistrée');
   });
@@ -926,7 +934,7 @@ function slotModal(memberId,id){
     <div class="field"><label>Enseignant (optionnel)</label><input id="cTeacher" value="${esc(s.teacher)}" placeholder="Mme ..."></div>`;
   const ov=openModal(id?'Modifier le cours':'Nouveau cours',body,async(ov)=>{
     const subject=val(ov,'cSubj');if(!subject){toast('Indique la matière');return false;}
-    const data={day:+ov.querySelector('#cDay').value,start:val(ov,'cStart')||'08h00',end:val(ov,'cEnd'),subject,detail:val(ov,'cDetail'),teacher:val(ov,'cTeacher')};
+    const data={day:+ov.querySelector('#cDay').value,start:val(ov,'cStart')||'08h00',end:val(ov,'cEnd'),subject,detail:val(ov,'cDetail'),teacher:val(ov,'cTeacher')};data._m=Date.now();
     state.timetables=state.timetables||{};state.timetables[memberId]=state.timetables[memberId]||[];
     if(id)Object.assign(s,data);else state.timetables[memberId].push({id:uid(),...data});
     await saveState();render();toast('Enregistré');
@@ -935,9 +943,7 @@ function slotModal(memberId,id){
 }
 function loadCPTimetable(memberId){state.timetables=state.timetables||{};state.timetables[memberId]=CP_TIMETABLE.map(s=>({id:uid(),...s}));saveState();render();toast('Emploi du temps CP chargé');}
 function loadSchoolCalendar(memberId){
-  state.events=state.events.filter(e=>e.src!=='school2627');
-  SCHOOL_EVENTS_2627.forEach(e=>state.events.push({id:uid(),category:/vacances/i.test(e.title)?'vacances':'scolaire',title:e.title,memberId:memberId||null,date:e.date,endDate:e.endDate||'',doctor:'',notes:'',src:'school2627'}));
-  saveState();render();toast('Calendrier scolaire ajouté');
+  schoolCalReview(SCHOOL_EVENTS_2627.map(e=>({title:e.title,date:e.date,endDate:e.endDate||''})),memberId,'Calendrier type 2026-2027');
 }
 const FR_MONTHS={janv:1,janvier:1,'févr':2,fevr:2,fev:2,'février':2,fevrier:2,mars:3,avr:4,avril:4,mai:5,juin:6,juil:7,juillet:7,'août':8,aout:8,sept:9,septembre:9,oct:10,octobre:10,nov:11,novembre:11,'déc':12,dec:12,'décembre':12,decembre:12};
 function frYMD(d,mon,y){return `${y}-${String(mon).padStart(2,'0')}-${String(d).padStart(2,'0')}`;}
@@ -973,22 +979,27 @@ async function scanSchoolCalendar(memberId){
       await withTimeout(loadTesseract(),25000);
       const r=await withTimeout(Tesseract.recognize(photo,'fra',{logger:m=>{if(m.status==='recognizing text')scanSchoolProgress(true,Math.round((m.progress||0)*100));}}),90000);
       text=(r&&r.data&&r.data.text)||'';
-    }catch(e){scanSchoolProgress(false);toast('Lecture auto indisponible — réessaie avec une photo nette, ou ajoute à la main.');return;}
+    }catch(e){scanSchoolProgress(false);schoolImportError(memberId);return;}
     scanSchoolProgress(false);
     const events=parseSchoolCalendar(text);
     schoolCalReview(events,memberId);
   });
 }
+function schoolImportError(memberId){
+  const body=`<div class="hint">La lecture automatique de la photo n'a pas pu démarrer.<br><br>C'est presque toujours un problème de <b>connexion internet</b> : le lecteur se télécharge à la première utilisation. Vérifie que tu es en ligne, puis réessaie.<br><br>Sinon, tu peux charger « 📅 le calendrier type 2026-2027 », ou ajouter les dates à la main dans le calendrier.</div>`;
+  openModal('Lecture de la photo impossible',body,async()=>{scanSchoolCalendar(memberId);return true;},'Réessayer');
+}
 function scanSchoolProgress(show,pct){let o=document.getElementById('scanov');if(show){if(!o){o=document.createElement('div');o.id='scanov';o.className='lock';o.innerHTML=`<div class="logo">📷</div><h2>Lecture du calendrier…</h2><div id="scanpct" style="color:var(--muted)">Préparation…</div><div style="color:var(--muted);font-size:13px;max-width:320px;text-align:center">La lecture se fait sur ton appareil. Ça peut prendre jusqu'à une minute.</div>`;document.body.appendChild(o);o.style.zIndex=topZ();}if(pct!=null)o.querySelector('#scanpct').textContent=pct+' %';}else if(o)o.remove();}
-function schoolCalReview(events,memberId){
+function schoolCalReview(events,memberId,title){
   const rows=events.length?events.map((e,i)=>`<label style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)"><input type="checkbox" data-evchk="${i}" checked style="width:auto;flex:none"><div style="flex:1"><input data-evttl="${i}" value="${esc(e.title)}" style="width:100%;font-weight:600;padding:7px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)"><div style="color:var(--muted);font-size:13px;margin-top:3px">📅 ${e.endDate?`${esc(fmtDate(e.date))} → ${esc(fmtDate(e.endDate))}`:esc(fmtDate(e.date))}</div></div></label>`).join(''):`<div class="hint">Aucune date reconnue. Prends une photo bien nette et cadrée sur la liste des dates (pas les petits calendriers du mois), ou ajoute les événements à la main.</div>`;
   const body=`<div class="hint" style="margin-bottom:10px">Vérifie et corrige si besoin avant d'ajouter. Les vacances s'affichent en vert, le reste en orange. ⚠️ Ceci remplacera le calendrier scolaire déjà chargé.</div>${rows}`;
-  openModal('Calendrier détecté',body,async(ov)=>{
+  openModal(title||'Calendrier détecté',body,async(ov)=>{
     if(!events.length){return;}
     const chosen=[];ov.querySelectorAll('[data-evchk]').forEach(c=>{if(c.checked){const i=+c.dataset.evchk;const ttl=(ov.querySelector(`[data-evttl="${i}"]`).value||'').trim()||events[i].title;chosen.push({...events[i],title:ttl});}});
     if(!chosen.length){toast('Rien de sélectionné');return false;}
+    markDeleted(state.events.filter(e=>e.src==='school2627'||e.src==='schoolimport').map(e=>e.id));
     state.events=state.events.filter(e=>e.src!=='school2627'&&e.src!=='schoolimport');
-    chosen.forEach(e=>state.events.push({id:uid(),category:/vacances/i.test(e.title)?'vacances':'scolaire',title:e.title,memberId:memberId||null,date:e.date,endDate:e.endDate||'',doctor:'',notes:'',src:'schoolimport'}));
+    chosen.forEach(e=>state.events.push({id:uid(),category:/vacances/i.test(e.title)?'vacances':'scolaire',title:e.title,memberId:memberId||null,date:e.date,endDate:e.endDate||'',doctor:'',notes:'',src:'schoolimport',_m:Date.now()}));
     await saveState();render();toast(`${chosen.length} événements ajoutés ✅`);
   },events.length?'Ajouter au calendrier':'Fermer');
 }
@@ -1091,7 +1102,7 @@ function taskModal(id){
     <div class="field"><label>Notes</label><input id="tNotes" value="${esc(t.notes)}" placeholder="Détails..."></div>`;
   openModal(id?'Modifier la tâche':'Nouvelle tâche',body,async(ov)=>{
     const title=val(ov,'tTitle');if(!title){toast('Indique la tâche');return false;}
-    const data={title,category:val(ov,'tCat'),priority:ov.querySelector('#tPrio').value,assignee:ov.querySelector('#tWho').value,due:ov.querySelector('#tDue').value,notes:val(ov,'tNotes')};
+    const data={title,category:val(ov,'tCat'),priority:ov.querySelector('#tPrio').value,assignee:ov.querySelector('#tWho').value,due:ov.querySelector('#tDue').value,notes:val(ov,'tNotes')};data._m=Date.now();
     if(id)Object.assign(t,data);else state.tasks.push({id:uid(),done:false,created:new Date().toISOString(),...data});
     await saveState();render();toast('Enregistré');
   });
@@ -1113,22 +1124,22 @@ function bind(){
   qa('[data-addrx]').forEach(b=>b.onclick=()=>{const h=state.health.find(x=>x.id===b.dataset.addrx);pickFile('image/*',async f=>{const img=await resizeImage(f,1100,0.8);h.rx=h.rx||[];h.rx.push(img);await saveState();render();toast('Ordonnance jointe');});});
   qa('[data-rximg]').forEach(el=>el.onclick=()=>openImage(el.dataset.rximg));
   qa('[data-edithealth]').forEach(b=>b.onclick=()=>healthModal(view.id,b.dataset.edithealth));
-  qa('[data-delhealth]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cet élément de santé ?')){state.health=state.health.filter(h=>h.id!==b.dataset.delhealth);saveState();render();toast('Supprimé');}});
+  qa('[data-delhealth]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cet élément de santé ?')){markDeleted(b.dataset.delhealth);state.health=state.health.filter(h=>h.id!==b.dataset.delhealth);saveState();render();toast('Supprimé');}});
   // vaccins
   const av=q('#addVac');if(av)av.onclick=()=>vaccineModal(view.id);
   qa('[data-editvac]').forEach(b=>b.onclick=()=>vaccineModal(view.id,b.dataset.editvac));
   const adoc=q('#addDoc');if(adoc)adoc.onclick=()=>docModal(view.id);
   qa('[data-editdoc]').forEach(b=>b.onclick=()=>docModal(view.id,b.dataset.editdoc));
-  qa('[data-deldoc]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer ce document ?')){state.documents=(state.documents||[]).filter(x=>x.id!==b.dataset.deldoc);saveState();render();}});
-  qa('[data-delvac]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer ce vaccin ?')){state.vaccines=state.vaccines.filter(v=>v.id!==b.dataset.delvac);saveState();render();}});
+  qa('[data-deldoc]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer ce document ?')){markDeleted(b.dataset.deldoc);state.documents=(state.documents||[]).filter(x=>x.id!==b.dataset.deldoc);saveState();render();}});
+  qa('[data-delvac]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer ce vaccin ?')){markDeleted(b.dataset.delvac);state.vaccines=state.vaccines.filter(v=>v.id!==b.dataset.delvac);saveState();render();}});
   // croissance
   const am=q('#addMeas');if(am)am.onclick=()=>measurementModal(view.id);
-  qa('[data-delmeas]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette mesure ?')){state.measurements=state.measurements.filter(x=>x.id!==b.dataset.delmeas);saveState();render();}});
+  qa('[data-delmeas]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette mesure ?')){markDeleted(b.dataset.delmeas);state.measurements=state.measurements.filter(x=>x.id!==b.dataset.delmeas);saveState();render();}});
   // vue
   const avi=q('#addVision');if(avi)avi.onclick=()=>visionModal(view.id);
   const svi=q('#scanVision');if(svi)svi.onclick=()=>scanVision(view.id);
   qa('[data-editvision]').forEach(b=>b.onclick=()=>visionModal(view.id,b.dataset.editvision));
-  qa('[data-delvision]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette mesure de vue ?')){state.vision=state.vision.filter(x=>x.id!==b.dataset.delvision);saveState();render();}});
+  qa('[data-delvision]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette mesure de vue ?')){markDeleted(b.dataset.delvision);state.vision=state.vision.filter(x=>x.id!==b.dataset.delvision);saveState();render();}});
   // école
   const ac=q('#addCours');if(ac)ac.onclick=()=>slotModal(view.id);
   qa('[data-editcours]').forEach(b=>b.onclick=()=>slotModal(view.id,b.dataset.editcours));
@@ -1136,27 +1147,27 @@ function bind(){
   const lsc=q('#loadSchoolCal');if(lsc)lsc.onclick=()=>{if(confirm('Ajouter tous les événements scolaires 2026-2027 au calendrier ?'))loadSchoolCalendar(view.id);};
   const ctt=q('#clearTT');if(ctt)ctt.onclick=()=>{if(confirm('Vider tout l\'emploi du temps de ce membre ?')){if(state.timetables)delete state.timetables[view.id];saveState();render();toast('Emploi du temps vidé');}};
   const isc=q('#importSchoolCal');if(isc)isc.onclick=()=>scanSchoolCalendar(view.id);
-  const rsc=q('#rmSchoolCal');if(rsc)rsc.onclick=()=>{if(confirm('Retirer tous les événements du calendrier scolaire ?')){state.events=state.events.filter(e=>e.src!=='school2627'&&e.src!=='schoolimport');saveState();render();toast('Calendrier scolaire retiré');}};
+  const rsc=q('#rmSchoolCal');if(rsc)rsc.onclick=()=>{if(confirm('Retirer tous les événements du calendrier scolaire ?')){markDeleted(state.events.filter(e=>e.src==='school2627'||e.src==='schoolimport').map(e=>e.id));state.events=state.events.filter(e=>e.src!=='school2627'&&e.src!=='schoolimport');saveState();render();toast('Calendrier scolaire retiré');}};
   // rdv/events
   const ar=q('#addRdv');if(ar)ar.onclick=()=>eventModal(null,{category:'rdv',memberId:view.id});
   const ae=q('#addEvent');if(ae)ae.onclick=()=>eventModal();
   qa('[data-editevent]').forEach(b=>b.onclick=()=>eventModal(b.dataset.editevent));
   qa('[data-editmember]').forEach(b=>b.onclick=()=>memberModal(b.dataset.editmember));
-  qa('[data-delmember]').forEach(b=>b.onclick=()=>{const id=b.dataset.delmember;if(confirm('Supprimer ce membre et toutes ses données ?')){state.members=state.members.filter(m=>m.id!==id);state.health=state.health.filter(h=>h.memberId!==id);state.events=state.events.filter(e=>e.memberId!==id);state.vaccines=state.vaccines.filter(v=>v.memberId!==id);state.measurements=state.measurements.filter(x=>x.memberId!==id);state.vision=state.vision.filter(x=>x.memberId!==id);(state.tasks||[]).forEach(t=>{if(t.assignee===id)t.assignee='';});if(state.timetables)delete state.timetables[id];saveState();view={name:'home'};setNav();render();toast('Membre supprimé');}});
+  qa('[data-delmember]').forEach(b=>b.onclick=()=>{const id=b.dataset.delmember;if(confirm('Supprimer ce membre et toutes ses données ?')){markDeleted([id,...state.health.filter(h=>h.memberId===id).map(x=>x.id),...state.events.filter(e=>e.memberId===id).map(x=>x.id),...state.vaccines.filter(v=>v.memberId===id).map(x=>x.id),...state.measurements.filter(x=>x.memberId===id).map(x=>x.id),...state.vision.filter(x=>x.memberId===id).map(x=>x.id),...(state.documents||[]).filter(x=>x.memberId===id).map(x=>x.id)]);state.members=state.members.filter(m=>m.id!==id);state.health=state.health.filter(h=>h.memberId!==id);state.events=state.events.filter(e=>e.memberId!==id);state.vaccines=state.vaccines.filter(v=>v.memberId!==id);state.measurements=state.measurements.filter(x=>x.memberId!==id);state.vision=state.vision.filter(x=>x.memberId!==id);state.documents=(state.documents||[]).filter(x=>x.memberId!==id);(state.tasks||[]).forEach(t=>{if(t.assignee===id)t.assignee='';});if(state.timetables)delete state.timetables[id];saveState();view={name:'home'};setNav();render();toast('Membre supprimé');}});
   // tâches
   const at=q('#addTask');if(at)at.onclick=()=>taskModal();
   qa('[data-taskcat]').forEach(el=>el.onclick=()=>{taskFilter=el.dataset.taskcat||null;render();});
-  qa('[data-toggletask]').forEach(b=>b.onclick=()=>{const t=state.tasks.find(x=>x.id===b.dataset.toggletask);if(t){t.done=!t.done;t.doneAt=t.done?new Date().toISOString():'';saveState();render();}});
+  qa('[data-toggletask]').forEach(b=>b.onclick=()=>{const t=state.tasks.find(x=>x.id===b.dataset.toggletask);if(t){t.done=!t.done;t.doneAt=t.done?new Date().toISOString():'';t._m=Date.now();saveState();render();}});
   qa('[data-edittask]').forEach(b=>b.onclick=()=>taskModal(b.dataset.edittask));
-  qa('[data-deltask]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette tâche ?')){state.tasks=state.tasks.filter(x=>x.id!==b.dataset.deltask);saveState();render();}});
+  qa('[data-deltask]').forEach(b=>b.onclick=()=>{if(confirm('Supprimer cette tâche ?')){markDeleted(b.dataset.deltask);state.tasks=state.tasks.filter(x=>x.id!==b.dataset.deltask);saveState();render();}});
   // courses
-  const addCourse=()=>{const art=q('#cArt');if(!art)return;const name=art.value.trim();if(!name){art.focus();return;}const qty=(q('#cQty').value||'').trim();state.courses=state.courses||[];state.courses.push({id:uid(),name,qty,done:false,created:new Date().toISOString()});saveState();render();const n=q('#cArt');if(n)n.focus();};
+  const addCourse=()=>{const art=q('#cArt');if(!art)return;const name=art.value.trim();if(!name){art.focus();return;}const qty=(q('#cQty').value||'').trim();state.courses=state.courses||[];state.courses.push({id:uid(),name,qty,done:false,created:new Date().toISOString(),_m:Date.now()});saveState();render();const n=q('#cArt');if(n)n.focus();};
   const cAdd=q('#cAdd');if(cAdd)cAdd.onclick=addCourse;
   const cArt=q('#cArt');if(cArt)cArt.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addCourse();}};
   const cQty=q('#cQty');if(cQty)cQty.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addCourse();}};
-  qa('[data-togglecourse]').forEach(b=>b.onclick=()=>{const c=(state.courses||[]).find(x=>x.id===b.dataset.togglecourse);if(c){c.done=!c.done;c.doneAt=c.done?new Date().toISOString():'';saveState();render();}});
-  qa('[data-delcourse]').forEach(b=>b.onclick=()=>{state.courses=(state.courses||[]).filter(x=>x.id!==b.dataset.delcourse);saveState();render();});
-  const clearC=q('#clearCourses');if(clearC)clearC.onclick=()=>{if(confirm('Vider tous les articles déjà achetés ?')){state.courses=(state.courses||[]).filter(c=>!c.done);saveState();render();}};
+  qa('[data-togglecourse]').forEach(b=>b.onclick=()=>{const c=(state.courses||[]).find(x=>x.id===b.dataset.togglecourse);if(c){c.done=!c.done;c.doneAt=c.done?new Date().toISOString():'';c._m=Date.now();saveState();render();}});
+  qa('[data-delcourse]').forEach(b=>b.onclick=()=>{markDeleted(b.dataset.delcourse);state.courses=(state.courses||[]).filter(x=>x.id!==b.dataset.delcourse);saveState();render();});
+  const clearC=q('#clearCourses');if(clearC)clearC.onclick=()=>{if(confirm('Vider tous les articles déjà achetés ?')){markDeleted((state.courses||[]).filter(c=>c.done).map(c=>c.id));state.courses=(state.courses||[]).filter(c=>!c.done);saveState();render();}};
   // cartes de fidélité
   const addLoy=q('#addLoy');if(addLoy)addLoy.onclick=()=>loyaltyForm();
   qa('[data-loycard]').forEach(el=>el.onclick=()=>loyaltyScan(el.dataset.loycard));
@@ -1191,7 +1202,7 @@ function memberModal(id){
     <div class="field"><label>Médecin traitant</label><input id="mDoctor" value="${esc(m.doctor)}" placeholder="Ex : Dr Dupont"></div>
     <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600"><input type="checkbox" id="mSchool" ${m.scolarise?'checked':''} style="width:auto;flex:none"> 📚 À l'école (afficher l'emploi du temps)</label></div>
     <div class="field"><label>Notes</label><textarea id="mNotes" placeholder="Infos utiles...">${esc(m.notes)}</textarea></div>`;
-  const ov=openModal(id?'Modifier le membre':'Nouveau membre',body,async(ov)=>{const name=val(ov,'mName'),dob=ov.querySelector('#mDob').value;if(!name||!dob){toast('Nom et date de naissance obligatoires');return false;}const data={name,dob,relation:ov.querySelector('#mRel').value,bloodType:(ov.querySelector('#mBlood').value||'').replace('—',''),allergies:val(ov,'mAllergies'),doctor:val(ov,'mDoctor'),scolarise:ov.querySelector('#mSchool').checked,notes:val(ov,'mNotes'),photo};if(id)Object.assign(m,data);else state.members.push({id:uid(),...data});await saveState();render();toast(id?'Membre mis à jour':'Membre ajouté');});
+  const ov=openModal(id?'Modifier le membre':'Nouveau membre',body,async(ov)=>{const name=val(ov,'mName'),dob=ov.querySelector('#mDob').value;if(!name||!dob){toast('Nom et date de naissance obligatoires');return false;}const data={name,dob,relation:ov.querySelector('#mRel').value,bloodType:(ov.querySelector('#mBlood').value||'').replace('—',''),allergies:val(ov,'mAllergies'),doctor:val(ov,'mDoctor'),scolarise:ov.querySelector('#mSchool').checked,notes:val(ov,'mNotes'),photo};data._m=Date.now();if(id)Object.assign(m,data);else state.members.push({id:uid(),...data});await saveState();render();toast(id?'Membre mis à jour':'Membre ajouté');});
   ov.querySelector('#pickPhoto').onclick=()=>pickFile('image/*',async f=>{photo=await resizeImage(f,256,0.85);ov.querySelector('#photoPrev').innerHTML=avatarHTML({name:val(ov,'mName'),photo});});
   ov.querySelector('#rmPhoto').onclick=()=>{photo='';ov.querySelector('#photoPrev').innerHTML=avatarHTML({name:val(ov,'mName'),photo});};
 }
@@ -1199,7 +1210,7 @@ function memberModal(id){
 function healthModal(memberId,id){
   const h=id?state.health.find(x=>x.id===id):{};
   const body=`<div class="field"><label>Maladie / problème de santé *</label><input id="hTitle" value="${esc(h.title)}" placeholder="Ex : Grippe, angine..."></div><div class="field"><label>Description</label><textarea id="hDesc" placeholder="Symptômes, remarques...">${esc(h.description)}</textarea></div><div class="row2"><div class="field"><label>Date de début *</label><input type="date" id="hStart" value="${esc(h.startDate)||todayStr()}"></div><div class="field"><label>Date de fin</label><input type="date" id="hEnd" value="${esc(h.endDate)}"><div class="hint">Vide = toujours en cours</div></div></div>`;
-  openModal(id?'Modifier':'Nouvelle maladie',body,async(ov)=>{const title=val(ov,'hTitle');if(!title){toast('Indique le nom de la maladie');return false;}const data={title,description:val(ov,'hDesc'),startDate:ov.querySelector('#hStart').value||todayStr(),endDate:ov.querySelector('#hEnd').value};if(id)Object.assign(h,data);else state.health.push({id:uid(),memberId,meds:[],rx:[],...data});await saveState();render();toast('Enregistré');});
+  openModal(id?'Modifier':'Nouvelle maladie',body,async(ov)=>{const title=val(ov,'hTitle');if(!title){toast('Indique le nom de la maladie');return false;}const data={title,description:val(ov,'hDesc'),startDate:ov.querySelector('#hStart').value||todayStr(),endDate:ov.querySelector('#hEnd').value};data._m=Date.now();if(id)Object.assign(h,data);else state.health.push({id:uid(),memberId,meds:[],rx:[],...data});await saveState();render();toast('Enregistré');});
 }
 function medModal(healthId){
   const h=state.health.find(x=>x.id===healthId);if(!h)return;
@@ -1209,20 +1220,20 @@ function medModal(healthId){
 function vaccineModal(memberId,id){
   const v=id?state.vaccines.find(x=>x.id===id):{};
   const body=`<div class="field"><label>Nom du vaccin *</label><input id="vName" value="${esc(v.name)}" placeholder="Ex : DTP, ROR, Grippe..."></div><div class="row2"><div class="field"><label>Date d'injection *</label><input type="date" id="vDate" value="${esc(v.date)||todayStr()}"></div><div class="field"><label>Prochain rappel</label><input type="date" id="vNext" value="${esc(v.nextDate)}"><div class="hint">Optionnel</div></div></div><div class="field"><label>Notes</label><input id="vNotes" value="${esc(v.notes)}" placeholder="Lot, médecin..."></div>`;
-  openModal(id?'Modifier le vaccin':'Nouveau vaccin',body,async(ov)=>{const name=val(ov,'vName');if(!name){toast('Indique le nom du vaccin');return false;}const data={name,date:ov.querySelector('#vDate').value||todayStr(),nextDate:ov.querySelector('#vNext').value,notes:val(ov,'vNotes')};if(id)Object.assign(v,data);else state.vaccines.push({id:uid(),memberId,...data});await saveState();render();toast('Vaccin enregistré');});
+  openModal(id?'Modifier le vaccin':'Nouveau vaccin',body,async(ov)=>{const name=val(ov,'vName');if(!name){toast('Indique le nom du vaccin');return false;}const data={name,date:ov.querySelector('#vDate').value||todayStr(),nextDate:ov.querySelector('#vNext').value,notes:val(ov,'vNotes')};data._m=Date.now();if(id)Object.assign(v,data);else state.vaccines.push({id:uid(),memberId,...data});await saveState();render();toast('Vaccin enregistré');});
 }
 function measurementModal(memberId){
   const body=`<div class="field"><label>Date *</label><input type="date" id="xDate" value="${todayStr()}"></div><div class="row2"><div class="field"><label>Taille (cm)</label><input id="xH" type="number" step="0.1" min="0" placeholder="Ex : 120"></div><div class="field"><label>Poids (kg)</label><input id="xW" type="number" step="0.1" min="0" placeholder="Ex : 23"></div></div>`;
-  openModal('Nouvelle mesure',body,async(ov)=>{const h=val(ov,'xH'),w=val(ov,'xW');if(!h&&!w){toast('Indique au moins une taille ou un poids');return false;}state.measurements.push({id:uid(),memberId,date:ov.querySelector('#xDate').value||todayStr(),height:h||'',weight:w||''});await saveState();render();toast('Mesure ajoutée');});
+  openModal('Nouvelle mesure',body,async(ov)=>{const h=val(ov,'xH'),w=val(ov,'xW');if(!h&&!w){toast('Indique au moins une taille ou un poids');return false;}state.measurements.push({id:uid(),memberId,date:ov.querySelector('#xDate').value||todayStr(),height:h||'',weight:w||'',_m:Date.now()});await saveState();render();toast('Mesure ajoutée');});
 }
 function eventModal(id,preset={}){
   const e=id?state.events.find(x=>x.id===id):preset;const isRdv=(e.category||'rdv')==='rdv';
   const memberOpts=`<option value="">— Toute la famille —</option>`+state.members.map(m=>`<option value="${m.id}" ${m.id===e.memberId?'selected':''}>${esc(m.name)}</option>`).join('');
   const catOpts=Object.entries(CATS).map(([k,c])=>`<option value="${k}" ${k===(e.category||'rdv')?'selected':''}>${c.emoji} ${c.label}</option>`).join('');
   const body=`<div class="field"><label>Catégorie</label><select id="eCat">${catOpts}</select></div><div class="field"><label>Titre *</label><input id="eTitle" value="${esc(e.title)}" placeholder="Ex : Pédiatre, Vacances à la mer..."></div><div class="field"><label>Concerne</label><select id="eMember">${memberOpts}</select></div><div class="row2"><div class="field"><label>Date *</label><input type="date" id="eDate" value="${esc(e.date)||todayStr()}"></div><div class="field"><label>Date de fin</label><input type="date" id="eEnd" value="${esc(e.endDate)}"></div></div><div class="field" id="docField" style="${isRdv?'':'display:none'}"><label>Médecin / lieu</label><input id="eDoctor" value="${esc(e.doctor)}" placeholder="Ex : Dr Dupont"></div><div class="field"><label>Notes</label><textarea id="eNotes">${esc(e.notes)}</textarea></div>`;
-  const ov=openModal(id?'Modifier l\'événement':'Nouvel événement',body,async(ov)=>{const title=val(ov,'eTitle');if(!title){toast('Indique un titre');return false;}const data={category:ov.querySelector('#eCat').value,title,memberId:ov.querySelector('#eMember').value||null,date:ov.querySelector('#eDate').value||todayStr(),endDate:ov.querySelector('#eEnd').value,doctor:val(ov,'eDoctor'),notes:val(ov,'eNotes')};if(id)Object.assign(e,data);else state.events.push({id:uid(),...data});await saveState();render();toast('Enregistré');});
+  const ov=openModal(id?'Modifier l\'événement':'Nouvel événement',body,async(ov)=>{const title=val(ov,'eTitle');if(!title){toast('Indique un titre');return false;}const data={category:ov.querySelector('#eCat').value,title,memberId:ov.querySelector('#eMember').value||null,date:ov.querySelector('#eDate').value||todayStr(),endDate:ov.querySelector('#eEnd').value,doctor:val(ov,'eDoctor'),notes:val(ov,'eNotes')};data._m=Date.now();if(id)Object.assign(e,data);else state.events.push({id:uid(),...data});await saveState();render();toast('Enregistré');});
   ov.querySelector('#eCat').onchange=ev=>{ov.querySelector('#docField').style.display=ev.target.value==='rdv'?'':'none';};
-  if(id){const d=ov.querySelector('[data-cancel]');d.textContent='Supprimer';d.className='btn danger';d.onclick=()=>{if(confirm('Supprimer cet événement ?')){state.events=state.events.filter(x=>x.id!==id);saveState();render();toast('Supprimé');ov.remove();}};}
+  if(id){const d=ov.querySelector('[data-cancel]');d.textContent='Supprimer';d.className='btn danger';d.onclick=()=>{if(confirm('Supprimer cet événement ?')){markDeleted(id);state.events=state.events.filter(x=>x.id!==id);saveState();render();toast('Supprimé');ov.remove();}};}
 }
 function dayModal(ds){
   const evs=eventsForDay(ds);const d=parseD(ds);
@@ -1363,7 +1374,7 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v49</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v53</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
@@ -1385,7 +1396,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     ${thirdLabel?`<button class="btn soft" id="gThird" style="width:260px">${esc(thirdLabel)}</button>`:''}
     ${secondaryLabel?`<button class="btn ghost" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v49</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v53</div>`;
   document.body.appendChild(lk);lk.style.zIndex=topZ();
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1426,7 +1437,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v49</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v53</div>`;
   document.body.appendChild(lk);lk.style.zIndex=topZ();
   const err=lk.querySelector('#qErr');
   let keyh=null;
