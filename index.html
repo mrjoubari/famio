@@ -246,6 +246,25 @@
   .pin-key:active{background:var(--accent);color:#fff;transform:scale(.93)}
   .pin-key.blank{background:none;cursor:default}
   .pin-key.act{font-size:24px}
+  /* ---- Retour tactile (feel) ---- */
+  *{-webkit-tap-highlight-color:transparent}
+  button{touch-action:manipulation}
+  .btn{transition:transform .07s ease,background .15s,opacity .15s,box-shadow .15s}
+  .btn:active{transform:scale(.95)}
+  .icon-btn{transition:transform .08s ease,background .15s}
+  .icon-btn:active{transform:scale(.88)}
+  .nav button{transition:transform .07s ease,color .15s}
+  .nav button:active{transform:scale(.9)}
+  .member-card,.loy-tile,.add-tile,.stat,.cal-cell,.cchip,.task-check,.agenda-item{transition:transform .09s ease,background .15s,box-shadow .15s}
+  .member-card:active,.loy-tile:active,.add-tile:active,.stat:active,.cchip:active{transform:scale(.96)}
+  .cal-cell:active{transform:scale(.95)}
+  .task-check:active{transform:scale(.85)}
+  .pin-key:active{background:var(--accent);color:#fff;transform:scale(.9)}
+  .pin-dot.on{animation:dotpop .2s ease}
+  @keyframes dotpop{0%{transform:scale(.35)}55%{transform:scale(1.25)}100%{transform:scale(1)}}
+  .pin-dots.shake{animation:shake .42s cubic-bezier(.36,.07,.19,.97)}
+  @keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-9px)}40%,60%{transform:translateX(9px)}}
+  @media(prefers-reduced-motion:reduce){.pin-dot.on,.pin-dots.shake{animation:none}.btn:active,.pin-key:active,.member-card:active,.loy-tile:active{transform:none}}
 
   @media print{
     .topbar,.nav,main,.toast{display:none!important}
@@ -257,7 +276,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v31</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v32</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSync" title="Synchroniser">🔄</button>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
@@ -315,6 +334,7 @@ function ageText(dob){const b=parseD(dob);if(!b)return'';let y=ageYears(dob);if(
 function esc(s){return(s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function initials(name){return(name||'?').split(' ').map(w=>w[0]).filter(Boolean).slice(0,2).join('').toUpperCase();}
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),2200);}
+function haptic(p){try{if(navigator.vibrate)navigator.vibrate(p||8);}catch(e){}}
 function avatarHTML(m,cls=''){if(m&&m.photo)return`<div class="avatar ${cls}"><img src="${m.photo}" alt=""></div>`;return`<div class="avatar ${cls}">${m&&m.name?esc(initials(m.name)):'👤'}</div>`;}
 function memberName(id){const m=state.members.find(x=>x.id===id);return m?m.name:'';}
 function resizeImage(file,max,quality){return new Promise((res,rej)=>{const r=new FileReader();r.onerror=()=>rej(new Error('read'));r.onload=()=>{const img=new Image();img.onerror=()=>rej(new Error('decode'));img.onload=()=>{try{let{width:w,height:h}=img;if(w>h){if(w>max){h=h*max/w;w=max;}}else{if(h>max){w=w*max/h;h=max;}}const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(img,0,0,w,h);res(c.toDataURL('image/jpeg',quality));}catch(e){rej(e);}};img.src=r.result;};r.readAsDataURL(file);});}
@@ -1155,7 +1175,7 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v31</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v32</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
@@ -1175,7 +1195,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     <button class="btn primary" id="gOk" style="width:260px">${create?'Créer':'Déverrouiller'}</button>
     ${secondaryLabel?`<button class="btn soft" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v31</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v32</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1197,7 +1217,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
     ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v31</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v32</div>`;
   document.body.appendChild(lk);
   const err=lk.querySelector('#qErr');
   let keyh=null;
@@ -1206,7 +1226,7 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
   const toPassword=()=>{cleanup();lk.remove();pwFallback();};
   lk.querySelector('#qPw').onclick=toPassword;
   if(hasPin){
-    const {el,api}=pinPad({expect:pinLen||4,onComplete:async(v)=>{err.textContent='…';try{const pw=await pinUnlock(v);await finish(pw);}catch(e){api.clear();if(e.message==='locked'){err.textContent='Trop d\'essais. Utilise le mot de passe.';await idbDelKey(KEY_PIN);}else err.textContent='Code incorrect';}}});
+    const {el,api}=pinPad({expect:pinLen||4,onComplete:async(v)=>{err.textContent='…';try{const pw=await pinUnlock(v);haptic(12);await finish(pw);}catch(e){api.shake();api.clear();if(e.message==='locked'){err.textContent='Trop d\'essais. Utilise le mot de passe.';await idbDelKey(KEY_PIN);}else err.textContent='Code incorrect';}}});
     lk.querySelector('#qPinHost').appendChild(el);
     keyh=e=>{if(/^[0-9]$/.test(e.key)){err.textContent='';api.press(e.key);}else if(e.key==='Backspace'){api.back();}};
     window.addEventListener('keydown',keyh);
@@ -1223,15 +1243,16 @@ function pinPad({expect,min,onComplete}){
   const dots=document.createElement('div');dots.className='pin-dots';
   const keys=document.createElement('div');keys.className='pin-keys';
   const ok=document.createElement('button');ok.className='btn primary';ok.textContent='Valider';ok.style.cssText='width:200px';ok.style.display=expect?'none':'block';
-  let code='';
-  const renderDots=()=>{const n=expect||Math.max(code.length,4);let h='';for(let i=0;i<n;i++)h+=`<span class="pin-dot ${i<code.length?'on':''}"></span>`;dots.innerHTML=h;if(!expect)ok.disabled=code.length<(min||4);};
-  const press=d=>{if(expect&&code.length>=expect)return;if(code.length>=12)return;code+=d;renderDots();if(expect&&code.length>=expect)setTimeout(()=>onComplete(code,api),110);};
-  const back=()=>{code=code.slice(0,-1);renderDots();};
+  let code='',dotEls=[];
+  const buildDots=n=>{dots.innerHTML='';dotEls=[];for(let i=0;i<n;i++){const d=document.createElement('span');d.className='pin-dot';dots.appendChild(d);dotEls.push(d);}};
+  const refresh=()=>{const n=expect||Math.max(code.length,4);if(dotEls.length!==n)buildDots(n);dotEls.forEach((d,i)=>d.classList.toggle('on',i<code.length));if(!expect)ok.disabled=code.length<(min||4);};
+  const press=d=>{if(expect&&code.length>=expect)return;if(code.length>=12)return;code+=d;haptic(8);refresh();if(expect&&code.length>=expect)setTimeout(()=>onComplete(code,api),105);};
+  const back=()=>{if(!code)return;code=code.slice(0,-1);haptic(6);refresh();};
   [['1'],['2'],['3'],['4'],['5'],['6'],['7'],['8'],['9'],['blank'],['0'],['back']].forEach(([k])=>{const btn=document.createElement('button');if(k==='blank'){btn.className='pin-key blank';btn.disabled=true;}else if(k==='back'){btn.className='pin-key act';btn.innerHTML='⌫';btn.onclick=back;}else{btn.className='pin-key';btn.textContent=k;btn.onclick=()=>press(k);}keys.appendChild(btn);});
-  ok.onclick=()=>{if(code.length>=(min||4))onComplete(code,api);};
+  ok.onclick=()=>{if(code.length>=(min||4)){haptic(10);onComplete(code,api);}};
   wrap.appendChild(dots);wrap.appendChild(keys);wrap.appendChild(ok);
-  const api={clear:()=>{code='';renderDots();},press,back,validate:()=>ok.onclick(),get:()=>code};
-  renderDots();
+  const api={clear:()=>{code='';refresh();},press,back,validate:()=>ok.onclick(),get:()=>code,shake:()=>{haptic([18,45,18]);dots.classList.remove('shake');void dots.offsetWidth;dots.classList.add('shake');}};
+  refresh();
   return {el:wrap,api};
 }
 function setPinFlow(onDone){
@@ -1240,12 +1261,13 @@ function setPinFlow(onDone){
   lk.innerHTML=`<div class="logo">🔑</div><h2>Code PIN</h2><div style="color:var(--muted);margin-bottom:4px" id="pinMsg">Choisis ton code à 4 chiffres</div><div id="padHost"></div><div class="err" id="pinErr"></div><button class="qlink" id="pinCancel">Annuler</button>`;
   document.body.appendChild(lk);
   const host=lk.querySelector('#padHost'),msg=lk.querySelector('#pinMsg'),perr=lk.querySelector('#pinErr');
-  const mount=()=>{host.innerHTML='';const {el}=pinPad({expect:4,onComplete:async(code,api)=>{perr.textContent='';if(first==null){first=code;msg.textContent='Confirme ton code';api.clear();}else if(code!==first){perr.textContent='Les codes ne correspondent pas, recommence';first=null;msg.textContent='Choisis ton code à 4 chiffres';api.clear();}else{await pinEnable(code);lk.remove();onDone&&onDone();}}});host.appendChild(el);};
+  const mount=()=>{host.innerHTML='';const {el}=pinPad({expect:4,onComplete:async(code,api)=>{perr.textContent='';if(first==null){first=code;msg.textContent='Confirme ton code';api.clear();}else if(code!==first){perr.textContent='Les codes ne correspondent pas, recommence';first=null;msg.textContent='Choisis ton code à 4 chiffres';api.shake();api.clear();}else{await pinEnable(code);lk.remove();onDone&&onDone();}}});host.appendChild(el);};
   mount();
   lk.querySelector('#pinCancel').onclick=()=>lk.remove();
 }
 
 /* ---------------- Barre d'outils ---------------- */
+document.addEventListener('pointerdown',e=>{if(e.target.closest('button,.member-card,.loy-tile,.add-tile,.stat,.cchip,[data-go],[data-member],[data-day],.task-check'))haptic(7);},{passive:true});
 document.getElementById('btnSync').onclick=()=>syncNow(false);
 document.getElementById('btnSettings').onclick=()=>settingsModal();
 document.getElementById('btnSaveFile').onclick=()=>saveToFile();
