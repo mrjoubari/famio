@@ -236,6 +236,16 @@
   .lock .err{color:var(--red);font-weight:600;height:20px}
   .lock .qlink{background:none;border:none;color:var(--accent);font-weight:700;font-size:15px;cursor:pointer;padding:8px}
   .lock .bigbtn{width:260px;font-size:17px;padding:15px;display:flex;align-items:center;justify-content:center;gap:9px}
+  .lock{overflow-y:auto}
+  .pinpad{display:flex;flex-direction:column;align-items:center;gap:20px}
+  .pin-dots{display:flex;gap:16px;height:18px;align-items:center}
+  .pin-dot{width:15px;height:15px;border-radius:50%;border:2px solid var(--accent);background:transparent;transition:.12s}
+  .pin-dot.on{background:var(--accent)}
+  .pin-keys{display:grid;grid-template-columns:repeat(3,72px);gap:16px}
+  .pin-key{height:72px;width:72px;border-radius:50%;border:none;background:var(--surface-2);color:var(--text);font-size:30px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .08s,background .12s;-webkit-tap-highlight-color:transparent;user-select:none}
+  .pin-key:active{background:var(--accent);color:#fff;transform:scale(.93)}
+  .pin-key.blank{background:none;cursor:default}
+  .pin-key.act{font-size:24px}
 
   @media print{
     .topbar,.nav,main,.toast{display:none!important}
@@ -247,7 +257,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v29</small></span></div>
+  <div class="brand"><span class="logo">👨‍👩‍👧‍👦</span><span>Famio <small style="opacity:.45;font-size:11px;font-weight:700">v30</small></span></div>
   <div class="spacer"></div>
   <button class="icon-btn" id="btnSync" title="Synchroniser">🔄</button>
   <button class="icon-btn" id="btnSettings" title="Réglages">⚙️</button>
@@ -1145,12 +1155,12 @@ function settingsModal(){
     <div class="field" style="margin-top:16px"><label>Contact d'urgence (nom)</label><input id="ecName" value="${esc(ec.name)}" placeholder="Ex : Marie (maman)"></div>
     <div class="field"><label>Contact d'urgence (téléphone)</label><input id="ecPhone" value="${esc(ec.phone)}" placeholder="Ex : 06 12 34 56 78"></div>
     <div class="setrow"><div><div class="st" style="color:var(--red)">🗑️ Réinitialiser</div><div class="sd">Effacer toutes les données (membres, santé, école, tâches…)</div></div><div><button class="btn danger sm" id="resetAll">Effacer tout</button></div></div>
-    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v29</div>`;
+    <div class="hint">🔐 Tes données sont chiffrées (AES-256) avec ton mot de passe, sur cet appareil et dans le fichier. ⚠️ Si tu oublies le mot de passe, elles sont <b>définitivement irrécupérables</b> : note-le en lieu sûr.</div><div style="text-align:center;color:var(--muted);font-size:12px;margin-top:16px">Famio · v30</div>`;
   const ov=openModal('Réglages',body,async(ov)=>{s.emergencyContact={name:val(ov,'ecName'),phone:val(ov,'ecPhone')};await saveState();toast('Réglages enregistrés');});
   ov.querySelector('#sSave').onclick=()=>saveToFile();
   ov.querySelector('#sOpen').onclick=()=>{ov.remove();openFromFile();};
   ov.querySelector('#sPw').onclick=()=>showGate({title:'Nouveau mot de passe',sub:'Choisis un nouveau mot de passe. Note-le bien.',create:true,allowCancel:true,onSubmit:async(pw)=>{masterPw=pw;await saveState();await quickClear();toast('Mot de passe changé. Reconfigure la connexion rapide si besoin.');return null;}});
-  (async()=>{const box=ov.querySelector('#quickBtns');if(!box)return;const paint=async()=>{const pin=await idbGetKey(KEY_PIN).catch(()=>null);const bio=await idbGetKey(KEY_BIO).catch(()=>null);const bsup=await bioSupported();let h='';if(bio)h+='<button class="btn ghost sm" id="qBioOff">Face ID ✓</button> ';else if(bsup)h+='<button class="btn primary sm" id="qBioOn">Activer Face ID</button> ';if(pin)h+='<button class="btn ghost sm" id="qPinOff">Code ✓</button>';else h+='<button class="btn primary sm" id="qPinOn">Code PIN</button>';box.innerHTML=h;const on=box.querySelector('#qBioOn');if(on)on.onclick=async()=>{on.disabled=true;on.textContent='…';try{await bioEnable();toast('Face ID activé ✅');}catch(e){toast('Face ID non disponible sur cet appareil');}paint();};const off=box.querySelector('#qBioOff');if(off)off.onclick=async()=>{if(confirm('Désactiver le déverrouillage Face ID / Touch ID ?')){await idbDelKey(KEY_BIO);toast('Désactivé');paint();}};const pon=box.querySelector('#qPinOn');if(pon)pon.onclick=()=>showGate({title:'Nouveau code PIN',sub:'Choisis un code à 4 chiffres (ou plus) pour ouvrir Famio rapidement.',create:true,allowCancel:true,onSubmit:async(pin)=>{if(!/^[0-9]{4,}$/.test(pin))return 'Chiffres uniquement (4 minimum)';await pinEnable(pin);toast('Code PIN activé ✅');paint();return null;}});const poff=box.querySelector('#qPinOff');if(poff)poff.onclick=async()=>{if(confirm('Supprimer le code PIN ?')){await idbDelKey(KEY_PIN);toast('Code PIN supprimé');paint();}};};paint();})();
+  (async()=>{const box=ov.querySelector('#quickBtns');if(!box)return;const paint=async()=>{const pin=await idbGetKey(KEY_PIN).catch(()=>null);const bio=await idbGetKey(KEY_BIO).catch(()=>null);const bsup=await bioSupported();let h='';if(bio)h+='<button class="btn ghost sm" id="qBioOff">Face ID ✓</button> ';else if(bsup)h+='<button class="btn primary sm" id="qBioOn">Activer Face ID</button> ';if(pin)h+='<button class="btn ghost sm" id="qPinOff">Code ✓</button>';else h+='<button class="btn primary sm" id="qPinOn">Code PIN</button>';box.innerHTML=h;const on=box.querySelector('#qBioOn');if(on)on.onclick=async()=>{on.disabled=true;on.textContent='…';try{await bioEnable();toast('Face ID activé ✅');}catch(e){toast('Face ID non disponible sur cet appareil');}paint();};const off=box.querySelector('#qBioOff');if(off)off.onclick=async()=>{if(confirm('Désactiver le déverrouillage Face ID / Touch ID ?')){await idbDelKey(KEY_BIO);toast('Désactivé');paint();}};const pon=box.querySelector('#qPinOn');if(pon)pon.onclick=()=>setPinFlow(()=>{toast('Code PIN activé ✅');paint();});const poff=box.querySelector('#qPinOff');if(poff)poff.onclick=async()=>{if(confirm('Supprimer le code PIN ?')){await idbDelKey(KEY_PIN);toast('Code PIN supprimé');paint();}};};paint();})();
   ov.querySelector('#resetAll').onclick=async()=>{if(confirm('Effacer TOUTES les données (membres, santé, école, tâches…) ? Action irréversible.')&&confirm('Dernière confirmation : tout effacer ?')){const keep=state.settings;state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),{settings:keep});await saveState();await quickClear();ov.remove();view={name:'home'};setNav();render();toast('Toutes les données ont été effacées');}};
   const tn=ov.querySelector('#toggleNotif');tn.onclick=async()=>{if(notifOn){s.notif=false;await saveState();ov.remove();settingsModal();return;}if(!('Notification'in window)){toast('Notifications non supportées ici');return;}const p=await Notification.requestPermission();if(p==='granted'){s.notif=true;await saveState();ov.remove();settingsModal();toast('Notifications activées');}else toast('Permission refusée');};
 }
@@ -1165,7 +1175,7 @@ function showGate({title,sub,create,onSubmit,allowCancel,secondaryLabel,onSecond
     <button class="btn primary" id="gOk" style="width:260px">${create?'Créer':'Déverrouiller'}</button>
     ${secondaryLabel?`<button class="btn soft" id="gSecond" style="width:260px">${esc(secondaryLabel)}</button>`:''}
     ${allowCancel?`<button class="btn ghost" id="gCancel" style="width:260px">Annuler</button>`:''}
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v29</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v30</div>`;
   document.body.appendChild(lk);
   const i1=lk.querySelector('#g1');i1.focus();const err=lk.querySelector('#gErr');
   const submit=async()=>{const pw=i1.value;
@@ -1184,20 +1194,22 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
   const lk=document.createElement('div');lk.className='lock';
   lk.innerHTML=`<div class="logo">🔒</div><h2>Famio</h2>
     ${hasBio?`<button class="btn primary bigbtn" id="qBio">👤 Déverrouiller</button>`:''}
-    ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><input id="qPin" type="password" inputmode="numeric" pattern="[0-9]*" placeholder="••••" autocomplete="off">`:''}
+    ${hasPin?`<div style="color:var(--muted);font-size:14px">${hasBio?'ou entre ton code':'Entre ton code'}</div><div id="qPinHost"></div>`:''}
     <div class="err" id="qErr"></div>
     <button class="qlink" id="qPw">Utiliser le mot de passe</button>
-    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v29</div>`;
+    <div style="position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:var(--muted);font-size:12px;font-weight:600">Famio · v30</div>`;
   document.body.appendChild(lk);
   const err=lk.querySelector('#qErr');
-  const finish=async(pw)=>{const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;lk.remove();await afterUnlock();};
-  const toPassword=()=>{lk.remove();pwFallback();};
+  let keyh=null;
+  const cleanup=()=>{if(keyh){window.removeEventListener('keydown',keyh);keyh=null;}};
+  const finish=async(pw)=>{cleanup();const data=await decryptPkg(stored,pw);state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),data);masterPw=pw;lk.remove();await afterUnlock();};
+  const toPassword=()=>{cleanup();lk.remove();pwFallback();};
   lk.querySelector('#qPw').onclick=toPassword;
   if(hasPin){
-    const pin=lk.querySelector('#qPin');pin.focus();
-    const tryPin=async()=>{const v=pin.value;if(v.length<4)return;err.textContent='…';try{const pw=await pinUnlock(v);await finish(pw);}catch(e){pin.value='';if(e.message==='locked'){err.textContent='Trop d\'essais. Utilise le mot de passe.';await idbDelKey(KEY_PIN);}else err.textContent='Code incorrect';}};
-    pin.oninput=()=>{err.textContent='';const rec=pinLen;if(pin.value.length>=(rec||4))tryPin();};
-    pin.onkeydown=e=>{if(e.key==='Enter')tryPin();};
+    const {el,api}=pinPad({expect:pinLen||4,onComplete:async(v)=>{err.textContent='…';try{const pw=await pinUnlock(v);await finish(pw);}catch(e){api.clear();if(e.message==='locked'){err.textContent='Trop d\'essais. Utilise le mot de passe.';await idbDelKey(KEY_PIN);}else err.textContent='Code incorrect';}}});
+    lk.querySelector('#qPinHost').appendChild(el);
+    keyh=e=>{if(/^[0-9]$/.test(e.key)){err.textContent='';api.press(e.key);}else if(e.key==='Backspace'){api.back();}};
+    window.addEventListener('keydown',keyh);
   }
   if(hasBio){
     const run=async()=>{err.textContent='';try{const pw=await bioUnlock();await finish(pw);}catch(e){if(e&&e.name==='NotAllowedError')err.textContent='Déverrouillage annulé';else err.textContent='Face ID indisponible — utilise le code ou le mot de passe';}};
@@ -1206,6 +1218,32 @@ function showQuickGate(stored,hasPin,hasBio,pwFallback){
   }
 }
 let pinLen=4;
+function pinPad({expect,min,onComplete}){
+  const wrap=document.createElement('div');wrap.className='pinpad';
+  const dots=document.createElement('div');dots.className='pin-dots';
+  const keys=document.createElement('div');keys.className='pin-keys';
+  const ok=document.createElement('button');ok.className='btn primary';ok.textContent='Valider';ok.style.cssText='width:200px';ok.style.display=expect?'none':'block';
+  let code='';
+  const renderDots=()=>{const n=expect||Math.max(code.length,4);let h='';for(let i=0;i<n;i++)h+=`<span class="pin-dot ${i<code.length?'on':''}"></span>`;dots.innerHTML=h;if(!expect)ok.disabled=code.length<(min||4);};
+  const press=d=>{if(expect&&code.length>=expect)return;if(code.length>=12)return;code+=d;renderDots();if(expect&&code.length>=expect)setTimeout(()=>onComplete(code,api),110);};
+  const back=()=>{code=code.slice(0,-1);renderDots();};
+  [['1'],['2'],['3'],['4'],['5'],['6'],['7'],['8'],['9'],['blank'],['0'],['back']].forEach(([k])=>{const btn=document.createElement('button');if(k==='blank'){btn.className='pin-key blank';btn.disabled=true;}else if(k==='back'){btn.className='pin-key act';btn.innerHTML='⌫';btn.onclick=back;}else{btn.className='pin-key';btn.textContent=k;btn.onclick=()=>press(k);}keys.appendChild(btn);});
+  ok.onclick=()=>{if(code.length>=(min||4))onComplete(code,api);};
+  wrap.appendChild(dots);wrap.appendChild(keys);wrap.appendChild(ok);
+  const api={clear:()=>{code='';renderDots();},press,back,validate:()=>ok.onclick(),get:()=>code};
+  renderDots();
+  return {el:wrap,api};
+}
+function setPinFlow(onDone){
+  let first=null;
+  const lk=document.createElement('div');lk.className='lock';
+  lk.innerHTML=`<div class="logo">🔑</div><h2>Code PIN</h2><div style="color:var(--muted);margin-bottom:4px" id="pinMsg">Choisis ton code à 4 chiffres</div><div id="padHost"></div><div class="err" id="pinErr"></div><button class="qlink" id="pinCancel">Annuler</button>`;
+  document.body.appendChild(lk);
+  const host=lk.querySelector('#padHost'),msg=lk.querySelector('#pinMsg'),perr=lk.querySelector('#pinErr');
+  const mount=()=>{host.innerHTML='';const {el}=pinPad({expect:4,onComplete:async(code,api)=>{perr.textContent='';if(first==null){first=code;msg.textContent='Confirme ton code';api.clear();}else if(code!==first){perr.textContent='Les codes ne correspondent pas, recommence';first=null;msg.textContent='Choisis ton code à 4 chiffres';api.clear();}else{await pinEnable(code);lk.remove();onDone&&onDone();}}});host.appendChild(el);};
+  mount();
+  lk.querySelector('#pinCancel').onclick=()=>lk.remove();
+}
 
 /* ---------------- Barre d'outils ---------------- */
 document.getElementById('btnSync').onclick=()=>syncNow(false);
